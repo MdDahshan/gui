@@ -18,6 +18,7 @@ import {
   type ProjectSetup,
   type ProjectTemplate,
   projectTemplates,
+  type Rect,
   type SetupConsent,
   type ViewportFrame,
   type ViewportPreset,
@@ -114,7 +115,7 @@ export function Canvas({ state }: { state: WindowState }) {
   // A canvas: its board, or with a frame open, the frame live in the preview over this.
   if (state.board)
     return (
-      <main ref={ref} className="relative min-h-0 flex-1 bg-canvas">
+      <main ref={ref} className="relative min-h-0 flex-1 overflow-hidden bg-canvas">
         {preview.frame && preview.visible && !(sheetOver(state) && !pictured) && !morphing && (
           <ViewportEdge
             frame={preview.frame}
@@ -142,7 +143,7 @@ export function Canvas({ state }: { state: WindowState }) {
     )
 
   return (
-    <main ref={ref} className="relative min-h-0 flex-1 bg-canvas">
+    <main ref={ref} className="relative min-h-0 flex-1 overflow-hidden bg-canvas">
       {/* Main hides the preview under a sheet: its frame stays around its picture there, and
           goes with the preview when it has none. */}
       {preview.frame && preview.visible && !(sheetOver(state) && !pictured) && !morphing && (
@@ -196,6 +197,14 @@ function turnRunning(state: WindowState) {
 const sheetOver = (state: WindowState) =>
   state.shortcutsOpen || state.viewportSheetOpen || state.comparison !== null
 
+function intersectRect(a: Rect, b: Rect): Rect {
+  const x = Math.max(a.x, b.x)
+  const y = Math.max(a.y, b.y)
+  const right = Math.min(a.x + a.width, b.x + b.width)
+  const bottom = Math.min(a.y + a.height, b.y + b.height)
+  return { x, y, width: Math.max(0, right - x), height: Math.max(0, bottom - y) }
+}
+
 function ViewportEdge({
   frame,
   presets,
@@ -207,13 +216,36 @@ function ViewportEdge({
   agentActive?: boolean
   agentViewport?: boolean
 }) {
+  // Follow live camera pan/zoom updates on a lightweight channel so panning a device frame
+  // does not push a full WindowState or re-render the rest of the chrome.
+  const [override, setOverride] = useState<{ base: ViewportFrame; live: ViewportFrame } | null>(
+    null,
+  )
+  useEffect(() => gui.onPreviewFrame((live) => setOverride({ base: frame, live })), [frame])
+  const shown = override && override.base === frame ? override.live : frame
+  // Clipped to the preview's area (less the rulers): zoomed in, the frame is larger than the
+  // canvas, and the chrome around it (toolbar, chat, drawer) stays clear of it.
+  const { clip, rect, label } = shown
+  const inset = (box: Rect): Rect => ({
+    x: box.x - clip.x,
+    y: box.y - clip.y,
+    width: box.width,
+    height: box.height,
+  })
   return (
-    <DeviceFrame
-      rect={frame.rect}
-      {...frameLabel(frame.viewport, frame.scale, presets)}
-      agentActive={agentActive}
-      agentViewport={agentViewport}
-    />
+    <div
+      aria-hidden="true"
+      className="pointer-events-none absolute overflow-hidden"
+      style={{ left: clip.x, top: clip.y, width: clip.width, height: clip.height }}
+    >
+      <DeviceFrame
+        rect={inset(rect)}
+        label={inset(label)}
+        {...frameLabel(shown.viewport, shown.scale, presets, shown.zoomed)}
+        agentActive={agentActive}
+        agentViewport={agentViewport}
+      />
+    </div>
   )
 }
 
@@ -224,7 +256,7 @@ function ViewportEdge({
  * it fades out where it ends, and a shorter one cuts off its bottom, rather than blowing it up.
  */
 function Still({ src, frame }: { src: string; frame: ViewportFrame | null }) {
-  const rect = frame?.rect
+  const rect = frame ? intersectRect(frame.rect, frame.clip) : undefined
   return (
     <div
       className={cn('pointer-events-none absolute [container-type:size]', !rect && 'inset-0')}

@@ -51,12 +51,21 @@ async function views({ BrowserWindow, WebContentsView }: ElectronModule) {
   const children = win.contentView.children.filter(
     (child): child is InstanceType<typeof WebContentsView> => child instanceof WebContentsView,
   )
-  const preview = children.find((view) => /^https?:\/\//.test(view.webContents.getURL()))
   const chat = children.find((view) => view.webContents.getURL().endsWith('/chat.html'))
-  if (!preview) return null
+  // The preview sits in its clipping View, the canvas's preview area: its window bounds add
+  // the clip's.
+  const isPreview = (view: (typeof win.contentView.children)[number]) =>
+    view instanceof WebContentsView && /^https?:\/\//.test(view.webContents.getURL())
+  const clip = win.contentView.children.find(
+    (child) => !(child instanceof WebContentsView) && child.children.some(isPreview),
+  )
+  const preview = (clip ?? win.contentView).children.find(isPreview)
+  if (!(preview instanceof WebContentsView)) return null
+  const local = preview.getBounds()
+  const outer = clip?.getBounds() ?? { x: 0, y: 0 }
   const [width = 0, height = 0] = win.getContentSize()
   return {
-    preview: preview.getBounds(),
+    preview: { ...local, x: local.x + outer.x, y: local.y + outer.y },
     chat: chat?.getVisible() ? chat.getBounds() : null,
     content: { width, height },
   }
@@ -84,10 +93,14 @@ function movePointer({ webContents }: ElectronModule, point: Point) {
 
 /** Runs in main: the preview view as it's drawn on screen, and its width in the window. */
 async function previewImage({ BrowserWindow, WebContentsView }: ElectronModule) {
-  const view = BrowserWindow.getAllWindows()[0]?.contentView.children.find(
-    (child): child is InstanceType<typeof WebContentsView> =>
-      child instanceof WebContentsView && /^https?:\/\//.test(child.webContents.getURL()),
-  )
+  const win = BrowserWindow.getAllWindows()[0]
+  if (!win) return null
+  const view = win.contentView.children
+    .flatMap((child) => (child instanceof WebContentsView ? [child] : child.children))
+    .find(
+      (child): child is InstanceType<typeof WebContentsView> =>
+        child instanceof WebContentsView && /^https?:\/\//.test(child.webContents.getURL()),
+    )
   if (!view) return null
   const image = await view.webContents.capturePage()
   return { url: image.toDataURL(), width: view.getBounds().width }

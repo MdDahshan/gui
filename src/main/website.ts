@@ -138,6 +138,8 @@ export class Website {
         session: web.ses,
       },
     })
+    // A website stays at its fit size: Chromium's own Ctrl+wheel zoom is off here too.
+    this.view.webContents.setZoomMode('manual')
     this.syncBackground()
     nativeTheme.on('updated', this.onThemeUpdated)
     this.view.setVisible(false)

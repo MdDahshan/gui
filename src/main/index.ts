@@ -48,6 +48,7 @@ import { OUTSIDE_CLIENTS } from '../shared/outside-setup'
 import { IS_MAC, IS_WINDOWS, REVEAL_IN_FILES } from '../shared/platform'
 import { PreviewGuides } from '../shared/preview-guides'
 import { MAX_PREVIEW_TEXT, PreviewText } from '../shared/preview-text'
+import { type PreviewPan, PreviewView, type PreviewWheel } from '../shared/preview-view'
 import {
   placeKeys,
   SHORTCUTS,
@@ -1520,6 +1521,28 @@ function registerIpc() {
   on(Send.zoomPreview, (tab, step) => {
     if (step === 1 || step === -1 || step === 0) tab.zoom(step)
   })
+  const isPreviewPan = (value: unknown): value is PreviewPan => {
+    if (!value || typeof value !== 'object') return false
+    const pan = value as Record<string, unknown>
+    return (
+      (pan.phase === 'start' || pan.phase === 'move' || pan.phase === 'end') &&
+      isNumber(pan.dx) &&
+      isNumber(pan.dy)
+    )
+  }
+  on(Send.fitPreview, (tab) => tab.fitPreview())
+  on(Send.zoomPreviewAt, (tab, at, deltaY, ctrlKey, metaKey) => {
+    if (
+      isPoint(at) &&
+      isNumber(deltaY) &&
+      typeof ctrlKey === 'boolean' &&
+      typeof metaKey === 'boolean'
+    )
+      tab.previewZoomAt(at, deltaY, ctrlKey, metaKey)
+  })
+  on(Send.panPreview, (tab, pan) => {
+    if (isPreviewPan(pan)) tab.previewPan(pan)
+  })
   onWindow(Send.setPreviewTarget, (win, target) => {
     if (isPreviewTarget(target)) win.activeTab.setPreviewTarget(target)
   })
@@ -1638,6 +1661,24 @@ function registerIpc() {
   })
   ipcMain.on(PreviewGuides.toggle, (event) => {
     if (previewTab(event)) toggleRulers()
+  })
+  // The preview camera's gestures, from the preview's own preload (src/preload/preview.ts).
+  const isPreviewWheel = (value: unknown): value is PreviewWheel => {
+    if (!value || typeof value !== 'object') return false
+    const wheel = value as Record<string, unknown>
+    return (
+      isNumber(wheel.deltaY) &&
+      isNumber(wheel.x) &&
+      isNumber(wheel.y) &&
+      typeof wheel.ctrlKey === 'boolean' &&
+      typeof wheel.metaKey === 'boolean'
+    )
+  }
+  ipcMain.on(PreviewView.wheel, (event, wheel: unknown) => {
+    if (isPreviewWheel(wheel)) previewTab(event)?.previewWheel(wheel)
+  })
+  ipcMain.on(PreviewView.pan, (event, pan: unknown) => {
+    if (isPreviewPan(pan)) previewTab(event)?.previewPan(pan)
   })
   on(Send.toggleRulers, () => toggleRulers())
   // The preview's find bar, in the window's chrome.

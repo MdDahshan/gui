@@ -286,12 +286,24 @@ async function chatLayout({ BrowserWindow, WebContentsView }: ElectronModule) {
     (child): child is InstanceType<typeof WebContentsView> => child instanceof WebContentsView,
   )
   const chat = views.find((view) => view.webContents.getURL().endsWith('/chat.html'))
-  const preview = views.find((view) => /^https?:\/\//.test(view.webContents.getURL()))
-  if (!chat?.getVisible() || !preview) return null
+  // The preview sits in its clipping View: its window bounds add the clip's.
+  const isPreview = (view: (typeof win.contentView.children)[number]) =>
+    view instanceof WebContentsView && /^https?:\/\//.test(view.webContents.getURL())
+  const clip = win.contentView.children.find(
+    (child) => !(child instanceof WebContentsView) && child.children.some(isPreview),
+  )
+  const preview = (clip ?? win.contentView).children.find(isPreview)
+  if (!chat?.getVisible() || !(preview instanceof WebContentsView)) return null
   // Mid-morph the preview resizes on its way (preview-morph.ts): not where it's going yet.
   if ((globalThis as { guiMorphing?: Set<number> }).guiMorphing?.size) return null
   const [width = 0, height = 0] = win.getContentSize()
-  return { chat: chat.getBounds(), preview: preview.getBounds(), content: { width, height } }
+  const local = preview.getBounds()
+  const outer = clip?.getBounds() ?? { x: 0, y: 0 }
+  return {
+    chat: chat.getBounds(),
+    preview: { ...local, x: local.x + outer.x, y: local.y + outer.y },
+    content: { width, height },
+  }
 }
 
 type Layout = NonNullable<Awaited<ReturnType<typeof chatLayout>>>

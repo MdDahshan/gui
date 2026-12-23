@@ -188,7 +188,7 @@ Choose **Custom Size…** in the viewport menu to add your own width and height 
 
 When a device frame is larger than your window, Gui scales it down to fit while keeping the page laid out at the full device size. Your agent always knows which viewport you are looking at.
 
-Use ⌘+ to zoom in, ⌘− to zoom out, and ⌘0 to reset to 100% (or fit a device frame). Selection and screenshots work at any zoom level. Press ⌘\ for Focus mode to hide everything except the preview, and ⌘\ or Esc to exit.
+Use ⌘+ and ⌘−, or Ctrl/⌘+scroll (or a trackpad pinch), to zoom the preview from 5% to 200% around the pointer. Drag with the middle mouse button to pan around (including in Design mode). Press ⌘0 for 100%, or click the zoom pill in the address bar to fit the viewport again. The page keeps its layout size (Desktop at the canvas size, device frames at their own), and selection and screenshots work at any zoom level. Press ⌘\ for Focus mode to hide everything except the preview, and ⌘\ or Esc to exit.
 
 ### iPhone and Expo (macOS)
 

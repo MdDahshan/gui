@@ -4,6 +4,8 @@
  * reading it and placing frames on it, without anything platform-specific.
  */
 
+import { clampZoom } from './camera'
+
 /** The manifest's own name in a canvas's folder. */
 export const BOARD_MANIFEST = 'canvas.json'
 /** Where a canvas's frames are, one single-file HTML page each: `frames/<id>.html`. */
@@ -159,8 +161,7 @@ export interface BoardManifest {
   camera: BoardCamera | null
 }
 
-export const ZOOM_MIN = 0.05
-export const ZOOM_MAX = 2
+export { clampZoom, ZOOM_MAX, ZOOM_MIN } from './camera'
 
 /** A canvas's id: its folder's name in Gui's data, or the one Gui gave a folder of the user's */
 const BOARD_ID = /^[a-z0-9]{12}$/
@@ -275,8 +276,6 @@ export function parseManifest(text: string | null, fallbackName: string): BoardM
     camera: parseCamera(raw.camera),
   }
 }
-
-export const clampZoom = (zoom: number) => Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, zoom))
 
 interface Box {
   x: number

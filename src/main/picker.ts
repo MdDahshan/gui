@@ -111,6 +111,12 @@ export class Picker {
   private visible = false
   private shownMode: PickOverlayState['mode'] = 'idle'
   private viewBounds: Rect | null = null
+  /**
+   * Where the preview view's top-left is relative to the overlay's, in view pixels: zero at
+   * fit (the overlay lies exactly over the preview); while zoomed in the preview is larger
+   * than the overlay and panned, so page points shift by this before they're drawn here.
+   */
+  private viewOffset: Point = { x: 0, y: 0 }
   private fadeTimer: NodeJS.Timeout | null = null
   private run = 0
   /**
@@ -282,7 +288,7 @@ export class Picker {
    * Lays the overlay over the page and gives it the keyboard (Esc ends picking). `pointer` is
    * where the pointer already is over it, if it is.
    */
-  start(bounds: Rect, pointer: Point | null) {
+  start(bounds: Rect, pointer: Point | null, offset: Point = { x: 0, y: 0 }) {
     // Picking is the user's: the walkthrough steps aside.
     this.clearFade()
     this.guided = null
@@ -290,6 +296,7 @@ export class Picker {
     this.notePrompt = null
     this.editingNote = false
     this.area = bounds
+    this.viewOffset = offset
     this.run++
     this.pointer = pointer
     const wasVisible = this.visible
@@ -346,9 +353,10 @@ export class Picker {
    * A step of the agent's walkthrough: points at `node` (null: none) with `caption`, over the
    * page at `bounds`. Leaves the keyboard where it is. Not while the user is picking.
    */
-  guide(bounds: Rect, node: number | null, caption: string | null) {
+  guide(bounds: Rect, node: number | null, caption: string | null, offset: Point = { x: 0, y: 0 }) {
     if (this.active) return false
     this.clearFade()
+    this.viewOffset = offset
     const previous = this.guided
     this.guided = {
       node,
@@ -481,10 +489,11 @@ export class Picker {
     })
   }
 
-  /** The page moved or resized under the overlay. */
-  setBounds(bounds: Rect) {
+  /** The page moved or resized under the overlay, or the camera panned or zoomed it. */
+  setBounds(bounds: Rect, offset: Point = { x: 0, y: 0 }) {
     if (!this.shown) return
     this.area = bounds
+    this.viewOffset = offset
     // Wait for the first `mode: 'guide'` send before expanding the view over the preview.
     if (this.active || (this.visible && this.shownMode === 'guide')) this.applyBounds(bounds)
     this.schedule()
@@ -524,7 +533,13 @@ export class Picker {
 
   /** The overlay's `rect` as the viewport's, in CSS pixels. */
   toPageRect(rect: Rect): Rect {
-    const page = viewportRectFromView(viewRectFrom(rect), this.scale())
+    const view = viewRectFrom({
+      x: rect.x - this.viewOffset.x,
+      y: rect.y - this.viewOffset.y,
+      width: rect.width,
+      height: rect.height,
+    })
+    const page = viewportRectFromView(view, this.scale())
     return { x: page.x, y: page.y, width: page.width, height: page.height }
   }
 
@@ -536,8 +551,8 @@ export class Picker {
     // Chromium's wheel deltas point the way the content moves, the DOM's the way it scrolls.
     this.preview.sendInputEvent({
       type: 'mouseWheel',
-      x: Math.round(at.x),
-      y: Math.round(at.y),
+      x: Math.round(at.x - this.viewOffset.x),
+      y: Math.round(at.y - this.viewOffset.y),
       deltaX: -deltaX,
       deltaY: -deltaY,
       hasPreciseScrollingDeltas: true,
@@ -557,13 +572,21 @@ export class Picker {
   }
 
   private toPage(at: Point): Point {
-    const point = viewportFromView(viewPointFrom(at), this.scale())
+    const point = viewportFromView(
+      viewPointFrom({ x: at.x - this.viewOffset.x, y: at.y - this.viewOffset.y }),
+      this.scale(),
+    )
     return { x: point.x, y: point.y }
   }
 
   private toView(rect: Rect): Rect {
     const view = viewRectFromViewport(viewportRectFrom(rect), this.scale())
-    return { x: view.x, y: view.y, width: view.width, height: view.height }
+    return {
+      x: view.x + this.viewOffset.x,
+      y: view.y + this.viewOffset.y,
+      width: view.width,
+      height: view.height,
+    }
   }
 
   /** Measures again soon: now, unless a measure is running (then right after it). */
@@ -711,7 +734,11 @@ export class Picker {
     if (!guided) return null
     const box = guided.node === null ? null : await this.inspector.box(guided.node)
     const scale = this.scale()
-    const cursor = guided.cursor && viewFromViewport(viewportPointFrom(guided.cursor), scale)
+    const shown = guided.cursor && viewFromViewport(viewportPointFrom(guided.cursor), scale)
+    const cursor = shown && {
+      x: shown.x + this.viewOffset.x,
+      y: shown.y + this.viewOffset.y,
+    }
     // The next move glides from here (the overlay draws a step's pointer at its element's centre).
     if (this.guided === guided)
       guided.shownAt =

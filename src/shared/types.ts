@@ -492,17 +492,23 @@ export function frameViewport(frame: { width: number; height: number }): Viewpor
 }
 
 /**
- * The line above a device frame: its name, then "· 1440 × 900", and "· 80%" when it's drawn
- * smaller (floored, so a frame drawn even slightly smaller never reads 100%).
+ * The line above a device frame: its name, then "· 1440 × 900", and the percent when it's
+ * drawn smaller than 100% or not at its fit scale (zoomed in, or out past fitting; floored, so
+ * a frame drawn even slightly smaller never reads 100%).
  */
-export function frameLabel(id: Viewport, scale: number, presets: readonly ViewportPreset[] = []) {
+export function frameLabel(
+  id: Viewport,
+  scale: number,
+  presets: readonly ViewportPreset[] = [],
+  zoomed = false,
+) {
   const { name, size } = viewportSpec(id, presets)
   const percent = Math.floor(scale * 100)
   // A frame's own size is named by its size alone; a preset the user named, by its name first.
   const custom = isCustomViewport(id)
   const named = custom && presetName(presets, id) !== null
   const dimensions = size && (!custom || named) ? ` · ${size.width} × ${size.height}` : ''
-  const detail = `${dimensions}${percent < 100 ? ` · ${percent}%` : ''}`
+  const detail = `${dimensions}${zoomed || percent < 100 ? ` · ${percent}%` : ''}`
   return { name, detail }
 }
 
@@ -515,10 +521,16 @@ export function viewportKey(id: DeviceViewport) {
 export interface ViewportFrame {
   /** The device, which the label names (the viewport it was drawn for, mid-change) */
   viewport: Viewport
-  /** Where the preview is, in the canvas's own coordinates */
+  /** Where the page is drawn, in the canvas's own coordinates: may reach past the canvas when zoomed in */
   rect: Rect
   /** How large the page is drawn: 1 at its CSS size, less when scaled down to fit */
   scale: number
+  /** Where the label goes, in the canvas's own coordinates: kept in sight when the frame is larger than the canvas */
+  label: Rect
+  /** What the chrome clips the frame to, in the canvas's own coordinates: the preview's area, less the rulers */
+  clip: Rect
+  /** The frame is not at its fit scale: the label shows the percent even above 100% */
+  zoomed: boolean
 }
 
 /**
@@ -603,8 +615,8 @@ export interface PreviewState {
   /** The device frame the preview is shown in; null for Desktop, which fills the canvas */
   frame: ViewportFrame | null
   /**
-   * Desktop's page zoom, 1 at 100% (View → Zoom In, Zoom Out, Actual Size). A device frame's
-   * zoom is its `frame.scale`.
+   * Desktop's zoom, 1 at 100% (the camera's zoom; Ctrl+scroll, View → Zoom In, Zoom Out,
+   * Actual Size). A device frame's zoom is its `frame.scale`.
    */
   zoom: number
   selecting: boolean
@@ -642,8 +654,8 @@ export interface PreviewState {
 /**
  * A change that moves or resizes the preview, which resizes the live page into its new layout
  * rather than jumping there (main/preview-morph.ts, renderer app/layout-morph.ts): another
- * viewport, a zoom step, the drawer opening or closing, the chat docking (or a docked chat
- * showing or hiding), focus mode.
+ * viewport, the drawer opening or closing, the chat docking (or a docked chat showing or
+ * hiding), focus mode. (Zooming the preview's camera lands at once, as on the board.)
  */
 export type MorphKind = 'viewport' | 'zoom' | 'drawer' | 'dock' | 'focus'
 

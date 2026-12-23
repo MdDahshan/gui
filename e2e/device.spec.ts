@@ -59,14 +59,22 @@ test('a phone in place of the web preview', async ({ launch }) => {
   const state = () => chrome.evaluate(() => window.gui.getState())
   await expect.poll(async () => (await state()).preview.visible).toBe(true)
   const shown = () =>
-    app.evaluate(({ BrowserWindow, WebContentsView }) =>
-      BrowserWindow.getAllWindows()[0]?.contentView.children.some(
-        (view) =>
-          view instanceof WebContentsView &&
-          /^http:/.test(view.webContents.getURL()) &&
-          view.getVisible(),
-      ),
-    )
+    app.evaluate(({ BrowserWindow, WebContentsView }) => {
+      const win = BrowserWindow.getAllWindows()[0]
+      if (!win) return false
+      // The preview sits in its clipping View; both have to be visible.
+      const isPage = (view: (typeof win.contentView.children)[number]) =>
+        view instanceof WebContentsView &&
+        /^http:/.test(view.webContents.getURL()) &&
+        view.getVisible()
+      return win.contentView.children.some(
+        (child) =>
+          isPage(child) ||
+          (!(child instanceof WebContentsView) &&
+            child.getVisible() &&
+            child.children.some(isPage)),
+      )
+    })
   expect(await shown()).toBe(true)
 
   await chrome.evaluate(() => window.gui.setPreviewTarget('iphone'))
@@ -156,14 +164,19 @@ async function onPhone(session: GuiSession) {
 /** Runs in main: whether the app's page is on screen. */
 const pageShown = (session: GuiSession) =>
   session.app.evaluate(({ BrowserWindow, WebContentsView }) =>
-    BrowserWindow.getAllWindows().some((win) =>
-      win.contentView.children.some(
-        (view) =>
-          view instanceof WebContentsView &&
-          /^http:/.test(view.webContents.getURL()) &&
-          view.getVisible(),
-      ),
-    ),
+    BrowserWindow.getAllWindows().some((win) => {
+      const isPage = (view: (typeof win.contentView.children)[number]) =>
+        view instanceof WebContentsView &&
+        /^http:/.test(view.webContents.getURL()) &&
+        view.getVisible()
+      return win.contentView.children.some(
+        (child) =>
+          isPage(child) ||
+          (!(child instanceof WebContentsView) &&
+            child.getVisible() &&
+            child.children.some(isPage)),
+      )
+    }),
   )
 
 /** Runs in the chrome: a fingerprint of what the phone's screen shows now. */

@@ -1,4 +1,5 @@
 import { type BoardSection, boardBounds, sectionBounds } from '../../../shared/board'
+import { ZOOM_STEP } from '../../../shared/camera'
 import { type KeyPress, matchesShortcut } from '../../../shared/shortcuts'
 import type { BoardFrame } from '../../../shared/types'
 import type { Area, Override } from './gestures'
@@ -11,7 +12,7 @@ import type { BoardTool } from './view'
  */
 
 /** Each + or − step, with ⌘ or without. */
-export const ZOOM_STEP = 1.25
+export { ZOOM_STEP }
 
 export interface BoardKey extends KeyPress {
   code: string

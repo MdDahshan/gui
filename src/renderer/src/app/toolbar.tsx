@@ -1367,7 +1367,7 @@ function BackToApp() {
 
 /**
  * A zoom level as a ghost button that sets it back: the canvas's (to fit, between its zoom
- * buttons), and Desktop's page zoom while it isn't 100% (`inField`: in the address field,
+ * buttons), and the preview's while zoomed away from fit (`inField`: in the address field,
  * like a browser's). A device frame's label shows its own.
  */
 function ZoomPercent({
@@ -1517,15 +1517,14 @@ function AddressBar({ state }: { state: WindowState }) {
                 <BackToApp />
               ) : (
                 preview.target === 'web' &&
-                preview.viewport === 'desktop' &&
-                preview.zoom !== 1 && (
+                appUp(state) &&
+                (preview.frame ? preview.frame.zoomed : preview.zoom !== 1) && (
                   <ZoomPercent
                     inField
-                    zoom={preview.zoom}
-                    action="reset to 100%"
-                    title="Reset zoom"
-                    shortcut="actualSize"
-                    onClick={() => gui.zoomPreview(0)}
+                    zoom={preview.frame ? preview.frame.scale : preview.zoom}
+                    action="zoom to fit"
+                    title="Zoom to fit"
+                    onClick={() => gui.fitPreview()}
                   />
                 )
               )}

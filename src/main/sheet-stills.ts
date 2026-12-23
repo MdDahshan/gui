@@ -25,6 +25,8 @@ export interface StillView {
   rect: Rect
   /** A page, which draws all of its rect (a JPEG); else see-through around what it draws (a PNG) */
   opaque: boolean
+  /** The part of the view's own page to picture, when only that part is in sight (a zoomed-in preview); all of it when absent */
+  crop?: Rect
 }
 
 /**
@@ -145,12 +147,12 @@ export class SheetStills {
  * it can't be had, or is no longer wanted by the time it comes.
  */
 async function picture(
-  { view, rect, opaque }: StillView,
+  { view, rect, opaque, crop }: StillView,
   current: () => boolean,
 ): Promise<SheetStill | null> {
   const wc = view.webContents
   if (wc.isDestroyed()) return null
-  const image = await wc.capturePage().catch(() => null)
+  const image = await wc.capturePage(crop).catch(() => null)
   if (!image || image.isEmpty() || !current()) return null
   return opaque
     ? { rect, type: 'image/jpeg', data: image.toJPEG(STILLS_JPEG_QUALITY) }

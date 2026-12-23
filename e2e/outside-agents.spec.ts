@@ -874,7 +874,11 @@ test('gui_open_url asks consent, isolates remote preview, supports picking, and 
       ({ BrowserWindow, WebContentsView, session: electronSession }, expectedOrigin) => {
         const expectedSess = electronSession.fromPartition('persist:remote-preview')
         const views = BrowserWindow.getAllWindows().flatMap((win) =>
-          win.contentView.children.filter((v) => v instanceof WebContentsView),
+          win.contentView.children.flatMap((v) =>
+            v instanceof WebContentsView
+              ? [v]
+              : v.children.filter((c) => c instanceof WebContentsView),
+          ),
         )
         const view = views.find((v) => v.webContents.getURL().startsWith(expectedOrigin))
         if (!view) return null

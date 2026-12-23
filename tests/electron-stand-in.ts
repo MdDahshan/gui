@@ -33,8 +33,10 @@ export const ELECTRON_EXPORTS = {
   session: {},
   shell: {},
   systemPreferences: {},
+  View: class {},
   WebContentsView: class {},
   webContents: {},
+  webFrame: {},
   webUtils: { getPathForFile: () => '' },
 }
 

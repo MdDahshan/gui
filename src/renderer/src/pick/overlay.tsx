@@ -84,6 +84,15 @@ export function PickOverlay() {
     return current.field.state === 'listening' || current.field.state === 'sending'
   }
   const press = useRef<{ start: Point; dragging: boolean; second: boolean } | null>(null)
+  const pan = useRef<{
+    id: number
+    x: number
+    y: number
+    cx: number
+    cy: number
+    mode: 'detect' | 'screen' | 'client'
+  } | null>(null)
+  const [panning, setPanning] = useState(false)
   /**
    * Where a click last picked, and when: a second click there within the double-click
    * interval makes it a double-click, which edits the text there.
@@ -142,6 +151,11 @@ export function PickOverlay() {
     void state.run
     clicked.current = null
     if (state.mode !== 'pick') {
+      if (pan.current) {
+        pan.current = null
+        setPanning(false)
+        gui.panPreview({ phase: 'end', dx: 0, dy: 0 })
+      }
       press.current = null
       setDrag(null)
       setEditingId(null)
@@ -285,7 +299,34 @@ export function PickOverlay() {
     y: Math.min(Math.max(event.clientY, 0), window.innerHeight),
   })
 
+  const endPan = () => {
+    if (!pan.current) return
+    pan.current = null
+    setPanning(false)
+    gui.panPreview({ phase: 'end', dx: 0, dy: 0 })
+  }
+
   const onPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.button === 1) {
+      event.preventDefault()
+      pan.current = {
+        id: event.pointerId,
+        x: event.screenX,
+        y: event.screenY,
+        cx: event.clientX,
+        cy: event.clientY,
+        mode: 'detect',
+      }
+      setPanning(true)
+      hover(null)
+      try {
+        event.currentTarget.setPointerCapture(event.pointerId)
+      } catch {
+        // Non-primary or synthetic pointers may decline capture; root div still receives moves.
+      }
+      gui.panPreview({ phase: 'start', dx: 0, dy: 0 })
+      return
+    }
     if (event.button !== 0) return
     const start = pointAt(event)
     const second = secondClick(start)
@@ -309,6 +350,32 @@ export function PickOverlay() {
   }
 
   const onPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const activePan = pan.current
+    if (activePan && activePan.id === event.pointerId) {
+      event.preventDefault()
+      if ((event.buttons & 4) === 0) {
+        endPan()
+        return
+      }
+      const sdx = event.screenX - activePan.x
+      const sdy = event.screenY - activePan.y
+      const cdx = event.clientX - activePan.cx
+      const cdy = event.clientY - activePan.cy
+      if (activePan.mode === 'detect') {
+        if (sdx !== 0 || sdy !== 0) activePan.mode = 'screen'
+        else if (cdx !== 0 || cdy !== 0) activePan.mode = 'client'
+        else return
+      }
+      activePan.x = event.screenX
+      activePan.y = event.screenY
+      activePan.cx = event.clientX
+      activePan.cy = event.clientY
+      const dx = activePan.mode === 'screen' ? sdx : cdx
+      const dy = activePan.mode === 'screen' ? sdy : cdy
+      if (dx === 0 && dy === 0) return
+      gui.panPreview({ phase: 'move', dx, dy })
+      return
+    }
     if (fieldKeeps) return
     if (event.altKey !== altHeld) setAltHeld(event.altKey)
     const at = pointAt(event)
@@ -325,6 +392,11 @@ export function PickOverlay() {
   }
 
   const onPointerUp = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (pan.current?.id === event.pointerId) {
+      event.preventDefault()
+      endPan()
+      return
+    }
     const pressed = press.current
     press.current = null
     setDrag(null)
@@ -415,18 +487,41 @@ export function PickOverlay() {
     <div
       role="application"
       aria-label="Design mode"
+      onMouseDown={(event) => {
+        // Prevent middle-click autoscroll on Windows/Linux.
+        if (event.button === 1) event.preventDefault()
+      }}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
       onPointerCancel={() => {
+        endPan()
         press.current = null
         setDrag(null)
       }}
+      onLostPointerCapture={() => {
+        endPan()
+      }}
+      onAuxClick={(event) => {
+        if (event.button === 1) event.preventDefault()
+      }}
       onPointerLeave={() => {
-        if (!press.current) hover(null)
+        if (!press.current && !pan.current) hover(null)
       }}
       onWheel={(event) => {
         const lines = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? window.innerHeight : 1
+        // Ctrl/⌘ + wheel zooms the preview's camera around the pointer, as over the page.
+        if (event.ctrlKey || event.metaKey) {
+          const deltaY = event.deltaY * lines
+          if (deltaY !== 0)
+            gui.zoomPreviewAt(
+              { x: event.clientX, y: event.clientY },
+              deltaY,
+              event.ctrlKey,
+              event.metaKey,
+            )
+          return
+        }
         gui.pickWheel(
           { x: event.clientX, y: event.clientY },
           event.deltaX * lines,
@@ -436,7 +531,7 @@ export function PickOverlay() {
       onContextMenu={(event) => event.preventDefault()}
       className={cn(
         'fixed inset-0 overflow-hidden outline-none',
-        area ? 'cursor-crosshair' : 'cursor-default',
+        panning ? 'cursor-grabbing' : area ? 'cursor-crosshair' : 'cursor-default',
       )}
     >
       {state.resolved?.map((item) => (
@@ -544,12 +639,25 @@ function Guide({ guide }: { guide: GuideOverlay }) {
   return (
     <div
       onPointerDown={(event) => {
+        if (event.button === 1) return
         if (!guide.held) return gui.endGuide()
         setHeldNote({ x: event.clientX, y: event.clientY })
       }}
       data-guide={guide.held ? 'held' : ''}
       onWheel={(event) => {
         const lines = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? window.innerHeight : 1
+        // Ctrl/⌘ + wheel zooms the preview's camera around the pointer, as over the page.
+        if (event.ctrlKey || event.metaKey) {
+          const deltaY = event.deltaY * lines
+          if (deltaY !== 0)
+            gui.zoomPreviewAt(
+              { x: event.clientX, y: event.clientY },
+              deltaY,
+              event.ctrlKey,
+              event.metaKey,
+            )
+          return
+        }
         gui.pickWheel(
           { x: event.clientX, y: event.clientY },
           event.deltaX * lines,

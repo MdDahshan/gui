@@ -15,7 +15,7 @@ import {
   nativeImage,
   screen,
   shell,
-  type View,
+  View,
   type WebContents,
   WebContentsView,
   type WebFrameMain,
@@ -33,6 +33,7 @@ import {
   parseManifest,
 } from '../shared/board'
 import { MAX_FEEDBACK_WAITERS, MAX_REMOTE_PICKS, normalizePickNote } from '../shared/bounded'
+import { wheelZoomFactor, ZOOM_STEP } from '../shared/camera'
 import {
   type DevicePoint,
   type DeviceRect,
@@ -58,9 +59,10 @@ import {
   type FrameArrangement,
   type GuidePointerPhase,
 } from '../shared/ipc'
-import { placeFrame, RULER_SIZE } from '../shared/layout'
+import { FRAME_LABEL_HEIGHT, placeFrame, RULER_SIZE } from '../shared/layout'
 import { REVEAL_IN_FILES, THIS_COMPUTER, YOUR_COMPUTER } from '../shared/platform'
 import { PreviewText } from '../shared/preview-text'
+import type { PreviewPan, PreviewWheel } from '../shared/preview-view'
 import { SHORTCUTS } from '../shared/shortcuts'
 import type { GuiSound } from '../shared/sounds'
 import { replyRunning } from '../shared/stop-question'
@@ -261,7 +263,17 @@ import {
 } from './trust'
 import { currentOffer, updateOffer } from './updates'
 import { Variations } from './variations'
-import { placePreview, ViewportEmulation, type Zoom, zoomed } from './viewport'
+import {
+  actualSizePreviewCamera,
+  type Emulation,
+  fitPreviewCamera,
+  type PreviewCamera,
+  panPreviewCamera,
+  placePreview,
+  resolvePreviewCamera,
+  ViewportEmulation,
+  zoomPreviewCamera,
+} from './viewport'
 import { onVoiceAvailability, sendCapture, sendSpoken, VoiceMode, voiceUnavailable } from './voice'
 import { recordTestSound, WaitingNotice } from './waiting-notice'
 import { isPublicWebsite, LOCAL_ADDRESS } from './web-session'
@@ -278,6 +290,10 @@ export interface OpeningOptions {
 
 /** Wait for hot reload to apply before re-finding the element a turn edited. */
 const REHIGHLIGHT_DELAY_MS = 900
+/** How often the chrome's Desktop zoom or device-frame scale is patched while zooming. */
+const ZOOM_PATCH_MS = 80
+/** How long after a camera pan settles before committing the device frame rect into WindowState. */
+const FRAME_PATCH_MS = 120
 /** The id a pick goes by in the overlay while it's read, before it has its own */
 const PENDING_PICK = 'pending'
 /** Dropped picks kept to come back with their markers (`droppedPicks`) */
@@ -509,18 +525,49 @@ export class ProjectTab implements ChatPanelOwner {
   readonly id = `tab-${++lastTabId}`
   host: TabHost
   private preview: WebContentsView
+  /**
+   * Holds the preview always: the canvas-sized View clips it when it is drawn larger than the
+   * canvas, so the page never covers the toolbar, chat or drawer, and keeping the preview in
+   * it throughout means zooming and panning never move the view between parents (which
+   * flashed it). A View clips its children only with a compositing layer of its own (Electron
+   * 42 to 45); a zero-duration bounds animation in the constructor creates that layer once,
+   * without moving anything.
+   */
+  private readonly previewClip: View
+  /** The latest placement waiting for its emulation to land, and whether the pump is running */
+  private placementWanted: { rect: Rect; emulation: Emulation | null } | null = null
+  private placing = false
+  /** Desktop's zoom as the chrome knows it, patched at most this often while the camera moves */
+  private zoomWanted: number | null = null
+  private zoomPatchTimer: NodeJS.Timeout | null = null
+  private zoomPatchedAt = 0
+  /** Device frame geometry deferred to WindowState after live Events.previewFrame updates */
+  private frameWanted: ViewportFrame | null = null
+  private framePatchTimer: NodeJS.Timeout | null = null
+  private framePatchedAt = 0
+  /** The canvas's preview area (window coordinates), as last laid out */
+  private clipRect: Rect = { x: 0, y: 0, width: 0, height: 0 }
+  /** The preview view's full rect in the window (page size × zoom), as last laid out */
+  private viewPlacement: Rect = { x: 0, y: 0, width: 0, height: 0 }
+  /** Whether the preview was shown at the last layout (what mid-morph frames keep) */
+  private previewShown = false
+  /** What the preview clip and view were last given natively, so a pan only moves the view */
+  private appliedClip: Rect | null = null
+  private appliedView: Rect | null = null
+  private appliedClipVisible: boolean | null = null
+  private appliedPreviewVisible: boolean | null = null
   private previewPartition: string
   /** Last remote origin loaded in `preview` while on REMOTE_PREVIEW_PARTITION, even after closeProject(). */
   private lastRemoteOrigin: string | null = null
   readonly chatView: WebContentsView
   private inspector: Inspector
-  /** The page at its viewport's size: a device frame's or zoomed Desktop's; none at 100%. */
+  /** The page at its viewport's size: a device frame's, or a zoomed Desktop's; none at 100%. */
   private emulation: ViewportEmulation
   /**
-   * Each viewport's zoom, Desktop's at 100% and the frames (a canvas frame's own size too)
-   * fitting until the user zooms.
+   * Each viewport's camera (Ctrl+scroll zoom, middle-button pan), the same as the design
+   * board's; absent means fitting the canvas, and following it as it resizes.
    */
-  private zooms: Partial<Record<Viewport, Zoom>> = { desktop: 1 }
+  private cameras: Partial<Record<Viewport, PreviewCamera>> = {}
   /** Resizes the live preview into a new layout, like a window being resized (preview-morph.ts). */
   readonly morph: PreviewMorph
   /** The viewport the agent's width checks show for a moment, in place of the user's */
@@ -594,9 +641,15 @@ export class ProjectTab implements ChatPanelOwner {
     const cursor = new CursorTrack(contents, {
       pointer: () => {
         const at = this.cursorOverPreview()
-        return at && viewPointFrom(at)
+        if (!at) return null
+        // The view's own pixels: the pointer is measured from the visible preview's corner,
+        // and a zoomed-in view's top-left is panned away from it.
+        return viewPointFrom({
+          x: at.x + this.placement.x - this.viewPlacement.x,
+          y: at.y + this.placement.y - this.viewPlacement.y,
+        })
       },
-      size: () => ({ width: this.placement.width, height: this.placement.height }),
+      size: () => ({ width: this.viewPlacement.width, height: this.viewPlacement.height }),
       scale: () => this.emulation.scale,
       locate: (x, y) => trace.locate(x, y),
       onFrame: onCursor,
@@ -894,6 +947,9 @@ export class ProjectTab implements ChatPanelOwner {
 
     this.previewPartition = PREVIEW_PARTITION
     this.preview = this.createPreviewView(PREVIEW_PARTITION)
+    this.previewClip = new View()
+    this.previewClip.setBounds({ x: 0, y: 0, width: 0, height: 0 }, { animate: { duration: 0 } })
+    this.previewClip.addChildView(this.preview)
 
     this.chatView = new WebContentsView({
       webPreferences: { preload: PRELOAD, sandbox: true, contextIsolation: true },
@@ -908,8 +964,7 @@ export class ProjectTab implements ChatPanelOwner {
       send: (event) => this.send(Events.morph, event),
       layout: () => this.layout(),
       apply: ({ rect, emulation }) => {
-        this.preview.setBounds(rect)
-        this.emulation.set(emulation)
+        this.placePreviewView(rect, emulation)
       },
       moving: (reduced) => {
         this.panel.slideDock(reduced)
@@ -941,7 +996,7 @@ export class ProjectTab implements ChatPanelOwner {
     })
     this.panel = new ChatPanel(this)
     this.picker = new Picker(this.preview.webContents, this.inspector, () => this.emulation.scale)
-    this.guides = this.createGuides(this.preview, this.inspector)
+    this.guides = this.createGuides(this.inspector)
     this.variations = this.createVariations(this.inspector)
     this.problems.on('change', (problems) => {
       this.resources.chat?.setProblems(problems)
@@ -984,14 +1039,31 @@ export class ProjectTab implements ChatPanelOwner {
       },
     })
     view.setVisible(false)
+    // The preview's zoom is Gui's camera (Ctrl+scroll, the View menu, the toolbar), never
+    // Chromium's own per-origin page zoom, which Ctrl+wheel would otherwise turn.
+    view.webContents.setZoomMode('manual')
     // Start from a committed blank page when idle; skip when a caller loads a URL right away
     // so Chromium doesn't swap renderers mid-commit.
     if (loadBlank) view.webContents.loadURL('about:blank').catch(() => undefined)
     return view
   }
 
-  private createGuides(preview: WebContentsView, inspector: Inspector) {
-    return new Guides(preview, {
+  /** The view in the window that holds the preview: always the clipping View. */
+  private previewHost(): View {
+    return this.previewClip
+  }
+
+  /** Shows or hides the preview (and its clipping View). */
+  private setPreviewVisible(visible: boolean) {
+    this.previewShown = visible
+    this.appliedClipVisible = visible
+    this.appliedPreviewVisible = visible
+    this.previewClip.setVisible(visible)
+    this.preview.setVisible(visible)
+  }
+
+  private createGuides(inspector: Inspector) {
+    return new Guides(() => this.previewHost(), {
       inspector,
       scale: () => this.emulation.scale,
       root: () => this.state.remote?.origin ?? this.state.project?.root ?? null,
@@ -1033,7 +1105,7 @@ export class ProjectTab implements ChatPanelOwner {
     const active = this.host.isActive(this)
     if (active) {
       const { contentView } = this.host.win
-      contentView.removeChildView(this.preview)
+      contentView.removeChildView(this.previewClip)
       this.guides.unmount()
       contentView.removeChildView(this.picker.view)
     }
@@ -1041,6 +1113,7 @@ export class ProjectTab implements ChatPanelOwner {
     this.picker.dispose()
     this.guides.dispose()
     this.inspector.dispose()
+    this.previewClip.removeChildView(this.preview)
     const oldWc = this.preview.webContents
     if (!oldWc.isDestroyed()) {
       // Detach bindPreview() listeners before closing so render-process-gone / did-fail-load
@@ -1052,10 +1125,14 @@ export class ProjectTab implements ChatPanelOwner {
     this.previewPartition = partition
     if (partition !== REMOTE_PREVIEW_PARTITION) this.lastRemoteOrigin = null
     this.preview = this.createPreviewView(partition, loadBlank)
+    this.previewClip.addChildView(this.preview)
+    // A fresh view has no bounds or visibility of its own yet.
+    this.appliedView = null
+    this.appliedPreviewVisible = null
     this.inspector = new Inspector(this.preview.webContents, () => this.emulation.scale)
     this.emulation = new ViewportEmulation(this.inspector)
     this.picker = new Picker(this.preview.webContents, this.inspector, () => this.emulation.scale)
-    this.guides = this.createGuides(this.preview, this.inspector)
+    this.guides = this.createGuides(this.inspector)
     this.variations = this.createVariations(this.inspector)
     this.bindPreview()
 
@@ -1063,10 +1140,10 @@ export class ProjectTab implements ChatPanelOwner {
       const { contentView } = this.host.win
       const chatIndex = contentView.children.indexOf(this.chatView)
       if (chatIndex === -1) {
-        contentView.addChildView(this.preview)
+        contentView.addChildView(this.previewClip)
         contentView.addChildView(this.picker.view)
       } else {
-        contentView.addChildView(this.preview, chatIndex)
+        contentView.addChildView(this.previewClip, chatIndex)
         contentView.addChildView(this.picker.view, chatIndex + 1)
       }
     }
@@ -1153,7 +1230,7 @@ export class ProjectTab implements ChatPanelOwner {
   /** Puts the tab's views in its window, over the chrome, and lays them out. */
   activate() {
     const { contentView } = this.host.win
-    contentView.addChildView(this.preview)
+    contentView.addChildView(this.previewHost())
     contentView.addChildView(this.picker.view)
     if (this.website) {
       contentView.addChildView(this.website.view)
@@ -1225,7 +1302,7 @@ export class ProjectTab implements ChatPanelOwner {
     this.morph.finish(false)
     this.panel.deactivate()
     const { contentView } = this.host.win
-    contentView.removeChildView(this.preview)
+    contentView.removeChildView(this.previewHost())
     this.guides.unmount()
     contentView.removeChildView(this.picker.view)
     if (this.website) {
@@ -2032,17 +2109,13 @@ export class ProjectTab implements ChatPanelOwner {
     return frame !== null && frameViewport(frame) === viewport
   }
 
-  private zoomOf(viewport: Viewport): Zoom {
-    return this.zooms[viewport] ?? (viewport === 'desktop' ? 1 : null)
-  }
-
   /** Back to the board: the preview hides and unloads, and its picking ends. */
   private closeFrame() {
     this.clearFrameCheck()
     this.frameLoading = null
     this.reloadingFrame = null
     if (this.state.preview.selecting) void this.setSelecting(false)
-    this.preview.setVisible(false)
+    this.setPreviewVisible(false)
     if (this.state.preview.url !== null)
       this.preview.webContents.loadURL('about:blank').catch(() => undefined)
     this.patchPreview({ url: null, error: null, visible: false, loading: false })
@@ -2867,7 +2940,7 @@ export class ProjectTab implements ChatPanelOwner {
     const closed = this.disposeProjectResources()
     this.problems.clear()
     void this.inspector.clearHighlight()
-    this.preview.setVisible(false)
+    this.setPreviewVisible(false)
     // For remote previews, switch back to the local partition (destroying the remote WebContents)
     // so a `beforeunload` handler on an untrusted page cannot block teardown or outlive revocation.
     if (wasRemote) {
@@ -2941,10 +3014,11 @@ export class ProjectTab implements ChatPanelOwner {
     const generation = resources.generation
     const held = this.heldExit
     // A phone shows in the page's place, so there's no picture of the page to leave.
+    const crop = this.previewVisibleRegion()?.crop
     const image =
       shown && !this.showsPhone
         ? await Promise.race([
-            this.preview.webContents.capturePage().catch(() => null),
+            this.preview.webContents.capturePage(crop).catch(() => null),
             sleep(STILL_CAPTURE_MS, null),
           ])
         : null
@@ -3427,10 +3501,11 @@ export class ProjectTab implements ChatPanelOwner {
 
   /**
    * View → Zoom In (`step` 1), Zoom Out (-1) or Actual Size (0), for the viewport shown: the
-   * page, or a device frame's scale. The page keeps its CSS size either way. `morph` false (a
-   * keyboard shortcut) lands it at once, unless a morph is already under way.
+   * same camera as the design board's (Ctrl+scroll zooms around the pointer, the middle button
+   * pans). The page keeps its layout size: Desktop lays out at the canvas's size, a device
+   * frame at its own, and the camera magnifies it.
    */
-  zoom(step: 1 | -1 | 0, morph = true) {
+  zoom(step: 1 | -1 | 0, _morph = true) {
     // On a canvas's board, the board zooms.
     if (this.resources.board && !this.resources.board.openId) {
       this.send(Events.board, { type: 'zoom', step })
@@ -3438,13 +3513,109 @@ export class ProjectTab implements ChatPanelOwner {
     }
     if (this.showsPhone) return shell.beep()
     const { viewport } = this.state.preview
-    const zoom = this.zoomOf(viewport)
-    const next = zoomed(viewport, this.previewArea(), zoom, step)
-    if (next === undefined) return shell.beep()
-    if (next !== zoom && morph) this.morphLayout('zoom')
-    this.zooms = { ...this.zooms, [viewport]: next }
-    this.patchPreview({ zoom: this.zoomOf('desktop') ?? 1 })
-    this.layout()
+    const area = this.previewArea()
+    if (area.width <= 0 || area.height <= 0) return
+    if (step === 0) {
+      this.setCamera(viewport, actualSizePreviewCamera(viewport, area))
+      return
+    }
+    const current = this.cameras[viewport] ?? fitPreviewCamera(viewport, area)
+    const factor = step === 1 ? ZOOM_STEP : 1 / ZOOM_STEP
+    const at = { x: area.width / 2, y: area.height / 2 }
+    const next = zoomPreviewCamera(viewport, area, current, factor, at)
+    if (next.zoom === current.zoom) return shell.beep()
+    this.setCamera(viewport, next)
+  }
+
+  /** Fits the viewport shown in the canvas again (the address bar's percent pill). */
+  fitPreview() {
+    if (this.showsPhone || (this.resources.board && !this.resources.board.openId)) return
+    this.setCamera(this.state.preview.viewport, null)
+  }
+
+  /** Ctrl/⌘ + wheel over the app's page (its CSS pixels), from the preview's preload. */
+  previewWheel(wheel: PreviewWheel) {
+    if (this.showsPhone || this.website) return
+    const { viewport } = this.state.preview
+    const area = this.previewArea()
+    if (area.width <= 0 || area.height <= 0) return
+    const placed = placePreview(viewport, area, this.cameras[viewport] ?? null)
+    // The pointer in view pixels from `area`'s top-left (where `camera` is anchored): the page's
+    // CSS pixel under it, drawn at the camera's zoom, offset by where the view sits in `area`.
+    const at = {
+      x: wheel.x * placed.scale + (placed.bounds.x - area.x),
+      y: wheel.y * placed.scale + (placed.bounds.y - area.y),
+    }
+    this.zoomWheelAt(viewport, area, placed.camera, at, wheel.deltaY, wheel.ctrlKey, wheel.metaKey)
+  }
+
+  /** Ctrl/⌘ + wheel over the pick overlay at `at` (the overlay's pixels, from the visible top-left). */
+  previewZoomAt(at: Point, deltaY: number, ctrlKey: boolean, metaKey: boolean) {
+    if (this.showsPhone || this.website) return
+    const { viewport } = this.state.preview
+    const area = this.previewArea()
+    if (area.width <= 0 || area.height <= 0) return
+    const placed = placePreview(viewport, area, this.cameras[viewport] ?? null)
+    // Convert overlay-local pixels (origin at `placed.visible`) into `area`-local pixels.
+    const inArea = {
+      x: at.x + (placed.visible.x - area.x),
+      y: at.y + (placed.visible.y - area.y),
+    }
+    this.zoomWheelAt(viewport, area, placed.camera, inArea, deltaY, ctrlKey, metaKey)
+  }
+
+  /** The middle button dragging the page around: `dx`, `dy` in screen pixels since the last move. */
+  previewPan(pan: PreviewPan) {
+    if (pan.phase === 'end') {
+      this.flushFramePatch()
+      return
+    }
+    if (this.showsPhone || this.website) return
+    if (pan.phase !== 'move' || (pan.dx === 0 && pan.dy === 0)) return
+    const { viewport } = this.state.preview
+    const area = this.previewArea()
+    if (area.width <= 0 || area.height <= 0) return
+    const placed = placePreview(viewport, area, this.cameras[viewport] ?? null)
+    this.setCamera(viewport, panPreviewCamera(viewport, area, placed.camera, pan.dx, pan.dy))
+  }
+
+  private zoomWheelAt(
+    viewport: Viewport,
+    area: Rect,
+    camera: PreviewCamera,
+    at: Point,
+    deltaY: number,
+    ctrlKey: boolean,
+    metaKey: boolean,
+  ) {
+    const factor = wheelZoomFactor(deltaY, ctrlKey, metaKey)
+    if (factor === 1) return
+    this.setCamera(viewport, zoomPreviewCamera(viewport, area, camera, factor, at))
+  }
+
+  /**
+   * Sets a viewport's camera (null: fit) and lays the preview out again if it moved. A camera
+   * that fits is dropped, so the view follows the canvas as it resizes; one that doesn't is
+   * kept per viewport, as the board keeps its own.
+   */
+  private setCamera(viewport: Viewport, camera: PreviewCamera | null) {
+    const area = this.previewArea()
+    if (area.width <= 0 || area.height <= 0) return
+    const had = this.cameras[viewport]
+    const next = camera ? resolvePreviewCamera(viewport, area, camera) : null
+    if (!next || next.fit) {
+      if (!had) return
+      delete this.cameras[viewport]
+    } else {
+      const same =
+        had &&
+        Math.abs(had.x - next.camera.x) < 0.001 &&
+        Math.abs(had.y - next.camera.y) < 0.001 &&
+        Math.abs(had.zoom - next.camera.zoom) < 0.0005
+      if (same) return
+      this.cameras[viewport] = next.camera
+    }
+    this.layout(true)
   }
 
   toggleDevTools() {
@@ -3646,6 +3817,11 @@ export class ProjectTab implements ChatPanelOwner {
       // The agent's own clicks and keys (preview_click and the rest) aren't the user's.
       if (this.agentInput) return
       if (USER_GESTURES.has(input.type)) this.externalOpens.userInput()
+      // The middle button drags the preview's camera (src/preload/preview.ts): the preview's
+      // own gesture, not using the app, so it leaves the floating chat where it is (and the
+      // keyboard where it was). Electron's InputEvent type leaves `button` out, but mouse
+      // events carry it.
+      if (input.type === 'mouseDown' && (input as { button?: string }).button === 'middle') return
       if (input.type === 'mouseDown') this.keyboardBeforeLoad = null
       // Using the app: the floating chat can get out of its way.
       if (input.type === 'mouseDown' || input.type === 'keyDown') this.panel.leftChat(true)
@@ -4370,7 +4546,7 @@ export class ProjectTab implements ChatPanelOwner {
     this.highlightedPick = null
     void this.inspector.clearHighlight()
     this.syncOutlined()
-    this.picker.start(this.placement, this.cursorOverPreview())
+    this.picker.start(this.placement, this.cursorOverPreview(), this.previewOffset())
     // Picking has its own bubble, and the panel comes back once it ends.
     if (!isRemote) this.panel.untuck()
     this.patchPreview({ selecting: true })
@@ -4735,7 +4911,10 @@ export class ProjectTab implements ChatPanelOwner {
   private guideStep(picker: Picker, node: number | null, caption: string | null) {
     if (!this.inSight(picker)) return false
     this.clearGuideEnd()
-    return picker.guide(this.placement, node, caption)
+    // The app's overlay is laid over the visible preview, which a zoomed-in view pans under;
+    // a website's lies over its whole view, at fit.
+    const offset = picker === this.picker ? this.previewOffset() : { x: 0, y: 0 }
+    return picker.guide(this.placement, node, caption, offset)
   }
 
   /** The user can see `picker`'s page (the app's, or a website's) and isn't picking there. */
@@ -4901,7 +5080,7 @@ export class ProjectTab implements ChatPanelOwner {
       if (!isRemote) {
         if (this.state.preview.voice && pending) this.panel.showAfterPick()
         else this.panel.focusAfterPick()
-        if (pending) this.panel.dodge(picked.rect, this.placement, this.emulation.scale)
+        if (pending) this.panel.dodge(picked.rect, this.viewPlacement, this.emulation.scale)
         else if (picked.phone) {
           const { bounds, scale } = placeFrame(picked.viewport, this.previewArea())
           this.panel.dodge(picked.rect, bounds, scale)
@@ -5212,12 +5391,12 @@ export class ProjectTab implements ChatPanelOwner {
       getPrefs().viewportPresets,
     )
     if (size) return { name, ...size, fixed: true }
-    const zoom = this.zoomOf('desktop') ?? 1
-    const { width, height } = placePreview('desktop', this.previewArea(), zoom).bounds
+    // Desktop lays out at the canvas's size (at any camera zoom): the width the agent is told.
+    const area = this.previewArea()
     return {
       name,
-      width: Math.round(width / zoom),
-      height: Math.round(height / zoom),
+      width: Math.max(1, Math.round(area.width)),
+      height: Math.max(1, Math.round(area.height)),
       fixed: false,
     }
   }
@@ -5608,7 +5787,7 @@ export class ProjectTab implements ChatPanelOwner {
   private showAppChooser() {
     void this.resources.devServer?.stop()
     void this.inspector.clearHighlight()
-    this.preview.setVisible(false)
+    this.setPreviewVisible(false)
     this.preview.webContents.loadURL('about:blank').catch(() => undefined)
     this.patchPreview({ url: null, error: null, visible: false, selecting: false })
     this.patchSetup({ apps: this.apps })
@@ -6435,39 +6614,63 @@ export class ProjectTab implements ChatPanelOwner {
   }
 
   /** Places the tab's views over the canvas; only the active tab's are in the window. */
-  layout() {
-    // Focus mode, which lays the tab out again, hides the drawer.
-    this.syncDrawerOutput()
+  layout(fromCamera = false) {
+    // A camera move (a pan or a zoom) only moves the preview: the drawer and the chat panel
+    // don't depend on it, and this runs on every pan frame.
+    if (!fromCamera) {
+      // Focus mode, which lays the tab out again, hides the drawer.
+      this.syncDrawerOutput()
+    }
     if (this.disposed || !this.host.isActive(this)) return
     const area = this.previewArea()
+    this.clipRect = area
     const preview = this.state.preview
     // Even while nothing shows, so a page that loads lays out at its viewport's size at once.
     const { viewport } = preview
-    const { bounds, emulation } = placePreview(viewport, area, this.zoomOf(viewport))
-    this.placement = bounds
+    // A website the agent opened over the app stays at its fit size: the camera is the app's.
+    if (this.website) delete this.cameras[viewport]
+    const stored = this.cameras[viewport] ?? null
+    const placed = placePreview(viewport, area, stored)
+    // A stored camera follows the area: clamped to it (a resize, the drawer or chat moving the
+    // canvas), and dropped once it fits again.
+    if (stored) {
+      if (placed.fit) delete this.cameras[viewport]
+      else this.cameras[viewport] = placed.camera
+    }
+    const { bounds, visible, emulation, frame, scale, camera } = placed
+    this.viewPlacement = bounds
+    this.placement = visible
     const covered = this.host.sheetShown
     // A phone shows in the page's place.
-    const visible = this.pageShown && area.width > 0 && !covered
-    // Nothing on screen to morph into: the new layout is simply there.
-    if (!visible) this.morph.finish(false)
-    // Desktop's zoom emulates too, without a frame.
-    const frame = viewportSpec(viewport).size !== null && emulation
-    // Where the view goes: here, or mid-morph where its resize has got to on the way.
-    const placed = { rect: bounds, scale: emulation?.scale ?? 1, frame: frame ? viewport : null }
-    const live = this.morph.place(placed)
-    this.preview.setBounds(live?.rect ?? bounds)
-    this.preview.setVisible(visible)
+    const visibleShown = this.pageShown && area.width > 0 && !covered
+    this.previewShown = visibleShown
+    // Nothing on screen to morph into: the new layout is simply there. Hide synchronously so
+    // sheets, phone mode, or empty states never wait behind an async CDP emulation roundtrip.
+    if (!visibleShown) {
+      this.morph.finish(false)
+      if (this.appliedClipVisible !== false) {
+        this.appliedClipVisible = false
+        this.previewClip.setVisible(false)
+      }
+    }
+    // Where the view goes: here, or mid-morph where its resize has got to on the way. (A
+    // zoomed-in view's rect is the page at the camera's zoom; mid-morph `rect / scale` is its
+    // layout size, as before.)
+    const target = { rect: bounds, scale, frame }
+    const live = this.morph.place(target)
+    this.placePreviewView(live?.rect ?? bounds, live ? live.emulation : emulation)
     // A website the agent opened lies over the app, in its viewport, whether or not the app
     // has a page to show; with the app on a phone, it stays out of sight. Wait for its first
     // navigation to paint so it never flashes blank.
     const website = this.website
     const websiteShown = website?.painted === true && !this.showsPhone && area.width > 0 && !covered
     if (website) {
-      website.view.setBounds(bounds)
+      const fit = placePreview(viewport, area, null)
+      website.view.setBounds(fit.bounds)
       website.view.setVisible(websiteShown)
-      website.emulation.set(emulation)
+      website.emulation.set(fit.emulation)
       if (website.picker.guiding) {
-        if (websiteShown) website.picker.setBounds(bounds)
+        if (websiteShown) website.picker.setBounds(fit.bounds)
         else website.picker.endGuide()
       }
       // Back in sight mid-turn: held again.
@@ -6475,24 +6678,302 @@ export class ProjectTab implements ChatPanelOwner {
     }
     // Picking needs the page (or the phone) on screen, where the overlay lies over it.
     if (covered && this.showsPhone && preview.selecting) void this.setSelecting(false)
+    const offset = this.previewOffset()
     if (this.picker.picking) {
-      if (visible) this.picker.setBounds(bounds)
+      if (visibleShown) this.picker.setBounds(visible, offset)
       else void this.setSelecting(false)
     } else if (this.picker.guiding) {
-      if (visible) this.picker.setBounds(bounds)
+      if (visibleShown) this.picker.setBounds(visible, offset)
       else this.endGuide()
     }
-    this.emulation.set(live ? live.emulation : emulation)
     // Guides follow the app's own page, at rest: not mid-morph, nor under a website. Under a
     // sheet the rulers stay, as the chrome around them does, beside the page's picture
     // (sheet-stills.ts); the guides' strip views leave the window with the page.
     const guided = this.pageShown && area.width > 0 && !live && !website && !this.resources.board
     const strips = covered ? null : this.host.win.contentView
-    this.guides.place(strips, guided ? bounds : null, this.host.canvas)
+    this.guides.place(
+      strips,
+      guided ? visible : null,
+      this.host.canvas,
+      guided
+        ? {
+            origin: bounds,
+            zoom: scale,
+            pageWidth: placed.page.width,
+            pageHeight: placed.page.height,
+          }
+        : null,
+    )
     // Mid-morph the chrome draws the device frame where the view is; this one shows once it rests.
-    const rect = inCanvas(bounds, this.host.canvas)
-    this.showFrame(frame && !this.showsPhone ? { viewport, rect, scale: frame.scale } : null)
-    this.panel.layoutChat()
+    const nextFrame =
+      frame && !this.showsPhone
+        ? this.frameChrome(viewport, bounds, scale, area, placed.zoomed)
+        : null
+    if (
+      fromCamera &&
+      nextFrame !== null &&
+      this.state.preview.frame !== null &&
+      this.state.preview.frame.viewport === nextFrame.viewport &&
+      this.state.preview.frame.zoomed === nextFrame.zoomed
+    ) {
+      // Live camera pan/zoom: update ViewportEdge directly without pushing a full WindowState
+      // every frame, then sync WindowState once settled (or throttled if the scale changed).
+      this.send(Events.previewFrame, nextFrame)
+      this.queueFramePatch(nextFrame, nextFrame.scale !== this.state.preview.frame.scale)
+    } else {
+      this.clearFramePatch()
+      this.showFrame(nextFrame)
+    }
+    // Desktop's zoom is in the chrome's state (the address bar's percent pill). While the camera
+    // is moving it is patched at most every ZOOM_PATCH_MS: the pill can trail the page by a few
+    // frames, and the chrome isn't re-rendered on every wheel or drag event.
+    if (viewport === 'desktop') {
+      if (fromCamera) this.queueZoomPatch(camera.zoom)
+      else this.showZoom(camera.zoom)
+    }
+    if (!fromCamera) this.panel.layoutChat()
+  }
+
+  /** Commits deferred device-frame geometry into WindowState after a camera pan or zoom. */
+  private queueFramePatch(frame: ViewportFrame, scaleChanged: boolean) {
+    this.frameWanted = frame
+    if (scaleChanged) {
+      const now = Date.now()
+      if (now - this.framePatchedAt >= ZOOM_PATCH_MS) {
+        this.flushFramePatch()
+        return
+      }
+      if (!this.framePatchTimer) {
+        this.framePatchTimer = setTimeout(() => {
+          this.framePatchTimer = null
+          this.flushFramePatch()
+        }, ZOOM_PATCH_MS)
+      }
+      return
+    }
+    if (this.framePatchTimer) clearTimeout(this.framePatchTimer)
+    this.framePatchTimer = setTimeout(() => {
+      this.framePatchTimer = null
+      this.flushFramePatch()
+    }, FRAME_PATCH_MS)
+  }
+
+  private flushFramePatch() {
+    if (this.framePatchTimer) {
+      clearTimeout(this.framePatchTimer)
+      this.framePatchTimer = null
+    }
+    const frame = this.frameWanted
+    this.frameWanted = null
+    if (frame !== null && !this.disposed) {
+      this.framePatchedAt = Date.now()
+      this.showFrame(frame)
+    }
+  }
+
+  private clearFramePatch() {
+    if (this.framePatchTimer) {
+      clearTimeout(this.framePatchTimer)
+      this.framePatchTimer = null
+    }
+    this.frameWanted = null
+  }
+
+  /** Puts Desktop's zoom in the chrome's state now (or when the last patch was long enough ago). */
+  private queueZoomPatch(zoom: number) {
+    if (zoom === this.state.preview.zoom && this.zoomWanted === null) return
+    this.zoomWanted = zoom
+    const now = Date.now()
+    if (now - this.zoomPatchedAt >= ZOOM_PATCH_MS) {
+      this.flushZoomPatch()
+    } else if (!this.zoomPatchTimer) {
+      this.zoomPatchTimer = setTimeout(() => {
+        this.zoomPatchTimer = null
+        this.flushZoomPatch()
+      }, ZOOM_PATCH_MS)
+    }
+  }
+
+  private flushZoomPatch() {
+    if (this.zoomPatchTimer) {
+      clearTimeout(this.zoomPatchTimer)
+      this.zoomPatchTimer = null
+    }
+    const zoom = this.zoomWanted
+    this.zoomWanted = null
+    if (zoom !== null && !this.disposed) this.showZoom(zoom)
+  }
+
+  private showZoom(zoom: number) {
+    this.zoomWanted = null
+    if (this.zoomPatchTimer) {
+      clearTimeout(this.zoomPatchTimer)
+      this.zoomPatchTimer = null
+    }
+    if (this.state.preview.zoom === zoom) return
+    this.zoomPatchedAt = Date.now()
+    this.patchPreview({ zoom })
+  }
+
+  /** The preview view's origin relative to the visible preview's: the pick overlay's page offset. */
+  private previewOffset(): Point {
+    return {
+      x: this.viewPlacement.x - this.placement.x,
+      y: this.viewPlacement.y - this.placement.y,
+    }
+  }
+
+  /**
+   * Places the preview view at the latest wanted rect (in window coordinates), once the page
+   * has the emulation that goes with it: the content is never drawn at one scale inside bounds
+   * sized for another, which made zooming flash and jitter while the emulation caught up.
+   * Placements that arrive meanwhile replace it, newest winning. The view always lives inside
+   * `previewClip`, the size of the canvas's preview area, which clips it when zoomed in.
+   */
+  private placePreviewView(rect: Rect, emulation: Emulation | null) {
+    this.placementWanted = { rect, emulation }
+    if (!this.placing) void this.pumpPlacement()
+  }
+
+  private async pumpPlacement() {
+    if (this.placing) return
+    this.placing = true
+    try {
+      while (this.placementWanted && !this.disposed) {
+        const next = this.placementWanted
+        this.placementWanted = null
+        // Clearing emulation (Desktop 100%): resize bounds first so the page lays out once at its
+        // final canvas size rather than briefly reflowing at the old device frame's width. When
+        // applying emulation, land the emulation first so bounds and scale move in step.
+        const emulation = this.emulation
+        if (next.emulation === null) {
+          this.applyPreviewBounds(next.rect)
+          await emulation.apply(null)
+          if (this.disposed) break
+          if (emulation !== this.emulation) {
+            this.placementWanted ??= next
+            continue
+          }
+          continue
+        }
+        await emulation.apply(next.emulation)
+        if (this.disposed) break
+        // `ensurePreviewPartition` swapped the view and emulation meanwhile: re-apply on the new one.
+        if (emulation !== this.emulation) {
+          this.placementWanted ??= next
+          continue
+        }
+        // A newer placement arrived meanwhile: send its emulation before moving the view.
+        if (this.placementWanted) continue
+        this.applyPreviewBounds(next.rect)
+      }
+    } finally {
+      this.placing = false
+    }
+  }
+
+  private applyPreviewBounds(rect: Rect) {
+    const clip = this.clipRect
+    const clipBounds = {
+      x: Math.round(clip.x),
+      y: Math.round(clip.y),
+      width: Math.max(0, Math.round(clip.width)),
+      height: Math.max(0, Math.round(clip.height)),
+    }
+    // During a pan the clip and the visibility stay put: only the preview's own bounds are
+    // sent, rather than four native calls a frame.
+    const lastClip = this.appliedClip
+    if (
+      !lastClip ||
+      lastClip.x !== clipBounds.x ||
+      lastClip.y !== clipBounds.y ||
+      lastClip.width !== clipBounds.width ||
+      lastClip.height !== clipBounds.height
+    ) {
+      this.appliedClip = clipBounds
+      this.previewClip.setBounds(clipBounds)
+    }
+    const viewBounds = {
+      x: Math.round(rect.x - clip.x),
+      y: Math.round(rect.y - clip.y),
+      width: Math.max(1, rect.width),
+      height: Math.max(1, rect.height),
+    }
+    const lastView = this.appliedView
+    if (
+      !lastView ||
+      lastView.x !== viewBounds.x ||
+      lastView.y !== viewBounds.y ||
+      lastView.width !== viewBounds.width ||
+      lastView.height !== viewBounds.height
+    ) {
+      this.appliedView = viewBounds
+      this.preview.setBounds(viewBounds)
+    }
+    if (this.appliedClipVisible !== this.previewShown) {
+      this.appliedClipVisible = this.previewShown
+      this.previewClip.setVisible(this.previewShown)
+    }
+    if (this.appliedPreviewVisible !== true) {
+      this.appliedPreviewVisible = true
+      this.preview.setVisible(true)
+    }
+  }
+
+  /** The device frame around the preview at `bounds` (window coordinates), for the chrome. */
+  private frameChrome(
+    viewport: Viewport,
+    bounds: Rect,
+    scale: number,
+    area: Rect,
+    zoomed: boolean,
+  ): ViewportFrame {
+    const canvas = this.host.canvas
+    const rect = inCanvas(bounds, canvas)
+    const clip = inCanvas(area, canvas)
+    const width = Math.min(rect.width, Math.max(0, clip.x + clip.width - Math.max(rect.x, clip.x)))
+    // Keep the label in sight: above the frame where there's room, else at the top of the
+    // canvas, and as far in from the right edge as it takes to keep it readable.
+    const x = Math.max(clip.x, Math.min(rect.x, clip.x + Math.max(0, clip.width - 160)))
+    const y = Math.max(
+      clip.y,
+      Math.min(rect.y - FRAME_LABEL_HEIGHT, clip.y + Math.max(0, clip.height - FRAME_LABEL_HEIGHT)),
+    )
+    return {
+      viewport,
+      rect,
+      scale,
+      label: {
+        x,
+        y,
+        width: Math.min(Math.max(width, 0), Math.max(0, clip.x + clip.width - x)),
+        height: FRAME_LABEL_HEIGHT,
+      },
+      clip,
+      zoomed,
+    }
+  }
+
+  /** The visible portion of `this.preview` inside `this.previewClip`, in window and view coords. */
+  private previewVisibleRegion(): { rect: Rect; crop: Rect } | null {
+    if (!this.previewClip.getVisible() || !this.preview.getVisible()) return null
+    const box = this.previewClip.getBounds()
+    const inside = this.preview.getBounds()
+    const left = Math.max(box.x, box.x + inside.x)
+    const top = Math.max(box.y, box.y + inside.y)
+    const right = Math.min(box.x + box.width, box.x + inside.x + inside.width)
+    const bottom = Math.min(box.y + box.height, box.y + inside.y + inside.height)
+    const rect = { x: left, y: top, width: right - left, height: bottom - top }
+    if (rect.width <= 0 || rect.height <= 0) return null
+    return {
+      rect,
+      crop: {
+        x: left - (box.x + inside.x),
+        y: top - (box.y + inside.y),
+        width: rect.width,
+        height: rect.height,
+      },
+    }
   }
 
   /**
@@ -6513,11 +6994,25 @@ export class ProjectTab implements ChatPanelOwner {
     const { children } = this.host.win.contentView
     // The rulers' guides lie just above the page, under its pick overlay: a strip view each
     // (guides.ts).
-    const page = children.indexOf(this.preview)
+    const page = children.indexOf(this.previewHost())
     const overlay = children.indexOf(this.picker.view)
     const guide = (index: number) => page !== -1 && page < index && index < overlay
     const views: StillView[] = []
     children.forEach((child, index) => {
+      // Zoomed in, the preview sits in its clipping View: picture only the part in sight.
+      if (child === this.previewClip) {
+        if (this.preview === unseen) return
+        const region = this.previewVisibleRegion()
+        if (region) {
+          views.push({
+            view: this.preview,
+            rect: region.rect,
+            opaque: true,
+            crop: region.crop,
+          })
+        }
+        return
+      }
       const ours = pages.has(child) || over.has(child) || guide(index)
       if (!ours || child === unseen || !(child instanceof WebContentsView)) return
       const rect = child.getBounds()
@@ -6530,16 +7025,18 @@ export class ProjectTab implements ChatPanelOwner {
   /** Tells the chrome where the device frame is, to draw its edge and label, when that changes. */
   private showFrame(frame: ViewportFrame | null) {
     const shown = this.state.preview.frame
+    const sameRect = (a: Rect, b: Rect) =>
+      a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height
     const same =
       frame === shown ||
       (frame !== null &&
         shown !== null &&
         frame.viewport === shown.viewport &&
         frame.scale === shown.scale &&
-        frame.rect.x === shown.rect.x &&
-        frame.rect.y === shown.rect.y &&
-        frame.rect.width === shown.rect.width &&
-        frame.rect.height === shown.rect.height)
+        frame.zoomed === shown.zoomed &&
+        sameRect(frame.rect, shown.rect) &&
+        sameRect(frame.label, shown.label) &&
+        sameRect(frame.clip, shown.clip))
     if (!same) this.patchPreview({ frame })
   }
 
@@ -7132,6 +7629,11 @@ export class ProjectTab implements ChatPanelOwner {
   dispose() {
     if (this.disposed) return
     this.disposed = true
+    if (this.zoomPatchTimer) clearTimeout(this.zoomPatchTimer)
+    this.zoomPatchTimer = null
+    this.zoomWanted = null
+    this.clearFramePatch()
+    this.placementWanted = null
     this.declineOpenRequest()
     this.agentViewport.dispose()
     this.presence.dispose()

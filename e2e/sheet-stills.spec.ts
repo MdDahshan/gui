@@ -40,10 +40,34 @@ function placeViews({ BrowserWindow, WebContentsView }: ElectronModule): ViewPla
   )
   if (!win) return []
   return win.contentView.children.flatMap((child) => {
-    if (!(child instanceof WebContentsView)) return []
-    const url = child.webContents.getURL()
-    const page = /^https?:/.test(url) ? 'preview' : url.endsWith('/chat.html') ? 'chat' : 'other'
-    return [{ page, visible: child.getVisible(), rect: child.getBounds() } as const]
+    if (child instanceof WebContentsView) {
+      const url = child.webContents.getURL()
+      const page = /^https?:/.test(url) ? 'preview' : url.endsWith('/chat.html') ? 'chat' : 'other'
+      return [{ page, visible: child.getVisible(), rect: child.getBounds() } as const]
+    }
+    // The preview sits in its clipping View, the canvas's preview area: picture what shows.
+    return child.children.flatMap((inner) => {
+      if (!(inner instanceof WebContentsView)) return []
+      if (!/^https?:/.test(inner.webContents.getURL())) return []
+      const clip = child.getBounds()
+      const local = inner.getBounds()
+      const left = Math.max(clip.x, clip.x + local.x)
+      const top = Math.max(clip.y, clip.y + local.y)
+      const right = Math.min(clip.x + clip.width, clip.x + local.x + local.width)
+      const bottom = Math.min(clip.y + clip.height, clip.y + local.y + local.height)
+      return [
+        {
+          page: 'preview',
+          visible: child.getVisible() && inner.getVisible(),
+          rect: {
+            x: left,
+            y: top,
+            width: Math.max(0, right - left),
+            height: Math.max(0, bottom - top),
+          },
+        } as const,
+      ]
+    })
   })
 }
 
@@ -54,10 +78,34 @@ async function viewPictures({ BrowserWindow, WebContentsView }: ElectronModule) 
   )
   const out: { rect: Rect; png: string }[] = []
   for (const child of win?.contentView.children ?? []) {
-    if (!(child instanceof WebContentsView) || !child.getVisible()) continue
-    const rect = child.getBounds()
-    if (rect.width < 2 || rect.height < 2) continue
-    out.push({ rect, png: (await child.webContents.capturePage()).toDataURL() })
+    if (!child.getVisible()) continue
+    if (child instanceof WebContentsView) {
+      const rect = child.getBounds()
+      if (rect.width < 2 || rect.height < 2) continue
+      out.push({ rect, png: (await child.webContents.capturePage()).toDataURL() })
+      continue
+    }
+    // The preview sits in its clipping View: picture only the part in sight.
+    for (const inner of child.children) {
+      if (!(inner instanceof WebContentsView) || !inner.getVisible()) continue
+      const clip = child.getBounds()
+      const local = inner.getBounds()
+      const left = Math.max(clip.x, clip.x + local.x)
+      const top = Math.max(clip.y, clip.y + local.y)
+      const right = Math.min(clip.x + clip.width, clip.x + local.x + local.width)
+      const bottom = Math.min(clip.y + clip.height, clip.y + local.y + local.height)
+      const rect = { x: left, y: top, width: right - left, height: bottom - top }
+      if (rect.width < 2 || rect.height < 2) continue
+      const png = (
+        await inner.webContents.capturePage({
+          x: left - (clip.x + local.x),
+          y: top - (clip.y + local.y),
+          width: rect.width,
+          height: rect.height,
+        })
+      ).toDataURL()
+      out.push({ rect, png })
+    }
   }
   return out
 }
@@ -190,7 +238,9 @@ async function settled(session: GuiSession) {
       const now = await session.app.evaluate(({ BrowserWindow }) => ({
         morphing: ((globalThis as { guiMorphing?: Set<number> }).guiMorphing?.size ?? 0) > 0,
         views: BrowserWindow.getAllWindows().map((win) =>
-          win.contentView.children.map((child) => child.getBounds()),
+          win.contentView.children.flatMap((child) =>
+            [child, ...child.children].map((v) => v.getBounds()),
+          ),
         ),
       }))
       const json = JSON.stringify(now.views)

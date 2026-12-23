@@ -96,11 +96,33 @@ async function captureLayers(api: ElectronModule, chrome: string): Promise<Layer
   const [width = 0, height = 0] = win.getContentSize()
   const out = [{ x: 0, y: 0, url: (await win.webContents.capturePage()).toDataURL() }]
   for (const child of win.contentView.children) {
-    if (!(child instanceof WebContentsView) || !child.getVisible()) continue
-    const bounds = child.getBounds()
-    if (bounds.width < 2 || bounds.height < 2) continue
-    const image = await child.webContents.capturePage()
-    out.push({ x: bounds.x, y: bounds.y, url: image.toDataURL() })
+    if (child instanceof WebContentsView) {
+      if (!child.getVisible()) continue
+      const bounds = child.getBounds()
+      if (bounds.width < 2 || bounds.height < 2) continue
+      const image = await child.webContents.capturePage()
+      out.push({ x: bounds.x, y: bounds.y, url: image.toDataURL() })
+      continue
+    }
+    // A clipping View (the preview's): its children clipped to its bounds, in window coords.
+    if (!child.getVisible()) continue
+    const clip = child.getBounds()
+    for (const inner of child.children) {
+      if (!(inner instanceof WebContentsView) || !inner.getVisible()) continue
+      const local = inner.getBounds()
+      const left = Math.max(clip.x, clip.x + local.x)
+      const top = Math.max(clip.y, clip.y + local.y)
+      const right = Math.min(clip.x + clip.width, clip.x + local.x + local.width)
+      const bottom = Math.min(clip.y + clip.height, clip.y + local.y + local.height)
+      if (right - left < 2 || bottom - top < 2) continue
+      const image = await inner.webContents.capturePage({
+        x: left - (clip.x + local.x),
+        y: top - (clip.y + local.y),
+        width: right - left,
+        height: bottom - top,
+      })
+      out.push({ x: left, y: top, url: image.toDataURL() })
+    }
   }
   return { width, height, out }
 }
@@ -126,15 +148,39 @@ function overlayGesture(
   { BrowserWindow, WebContentsView }: ElectronModule,
   { from, to, add, clicks = 1 }: OverlayGesture,
 ) {
-  const views = BrowserWindow.getAllWindows().flatMap((win) =>
+  type Contents = InstanceType<typeof WebContentsView>
+  const wins = BrowserWindow.getAllWindows()
+  const views = wins.flatMap((win) =>
     win.contentView.children.filter((view) => view instanceof WebContentsView),
   )
   const overlayView = views.find((view) => view.webContents.getURL().endsWith('/pick.html'))
-  const preview = views.find((view) => /^https?:/.test(view.webContents.getURL()))
+  // Zoomed in, the preview sits in its clipping View: its window bounds add the clip's.
+  const isPreview = (view: Contents) => /^https?:/.test(view.webContents.getURL())
+  let preview: Contents | undefined
+  let page = { x: 0, y: 0 }
+  for (const win of wins) {
+    for (const child of win.contentView.children) {
+      if (child instanceof WebContentsView) {
+        if (!isPreview(child)) continue
+        preview = child
+        page = child.getBounds()
+      } else {
+        const inner = child.children.find(
+          (view): view is Contents => view instanceof WebContentsView && isPreview(view),
+        )
+        if (!inner) continue
+        preview = inner
+        const outer = child.getBounds()
+        const local = inner.getBounds()
+        page = { x: outer.x + local.x, y: outer.y + local.y }
+      }
+      break
+    }
+    if (preview) break
+  }
   if (!overlayView || !preview) throw new Error('The pick overlay or the preview is missing')
   const overlay = overlayView.webContents
   const shown = overlayView.getBounds()
-  const page = preview.getBounds()
   const modifiers: ('shift' | 'leftbuttondown')[] = add ? ['shift'] : []
   const at = ({ x, y }: Point) => ({
     x: Math.round(x + page.x - shown.x),

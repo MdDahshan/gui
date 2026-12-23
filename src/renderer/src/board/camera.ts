@@ -1,5 +1,11 @@
 import { type BoardCamera, clampZoom, fitCamera, ZOOM_MAX } from '../../../shared/board'
 import {
+  cameraAt as cameraAtPoint,
+  scrollBy as scrollCamera,
+  wheelZoomFactor,
+  zoomAbout as zoomCamera,
+} from '../../../shared/camera'
+import {
   type BoardPoint,
   type BoardRect,
   type BoardViewPoint,
@@ -22,19 +28,17 @@ import {
 
 /** The camera at `zoom` that shows board point `point` at view point `at`. */
 export function cameraAt(point: BoardPoint, at: BoardViewPoint, zoom: number): BoardCamera {
-  // The board point at the view's top-left corner is `point`, less `at` in board pixels.
-  const offset = boardFromBoardView(at, { x: 0, y: 0, zoom })
-  return { x: point.x - offset.x, y: point.y - offset.y, zoom }
+  return cameraAtPoint(point, at, zoom)
 }
 
 /** Zoomed by `factor` (within the board's range) around `at`: what's under it stays under it. */
 export function zoomAbout(camera: BoardCamera, factor: number, at: BoardViewPoint): BoardCamera {
-  return cameraAt(boardFromBoardView(at, camera), at, clampZoom(camera.zoom * factor))
+  return zoomCamera(camera, factor, at)
 }
 
 /** Scrolled by `delta` board-view pixels (a wheel's), at the zoom there is. */
 export function scrollBy(camera: BoardCamera, delta: BoardViewPoint): BoardCamera {
-  return cameraAt(boardFromBoardView(delta, camera), boardViewPoint(0, 0), camera.zoom)
+  return scrollCamera(camera, delta)
 }
 
 /** Dragged from `start` to `at`, from where the drag began: the board follows the pointer. */
@@ -227,8 +231,7 @@ export function menuPoint(
   }
 }
 
-/** A pinch's ⌃-wheel deltas are small; a mouse wheel's are ~100 a notch. One notch, one step. */
-export const PINCH_DELTA_MAX = 22
+export { PINCH_DELTA_MAX } from '../../../shared/camera'
 
 /**
  * Where a wheel event at `at` takes the camera: scrolling pans; ⌘ or a pinch (which arrives as
@@ -241,9 +244,5 @@ export function wheelBy(
 ): BoardCamera {
   if (!wheel.ctrlKey && !wheel.metaKey)
     return scrollBy(camera, boardViewPoint(wheel.deltaX, wheel.deltaY))
-  // A mouse wheel with ⌃ held turns in big notches: each is one step, as ⌘+ is.
-  const delta = wheel.ctrlKey
-    ? Math.max(-PINCH_DELTA_MAX, Math.min(PINCH_DELTA_MAX, wheel.deltaY))
-    : wheel.deltaY
-  return zoomAbout(camera, Math.exp(-delta * (wheel.ctrlKey ? 0.01 : 0.002)), at)
+  return zoomAbout(camera, wheelZoomFactor(wheel.deltaY, wheel.ctrlKey, wheel.metaKey), at)
 }

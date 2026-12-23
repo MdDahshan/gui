@@ -5,6 +5,7 @@ import type { DevicePoint, DeviceRect } from './coords'
 import type { DeviceInput, PreviewTarget } from './device'
 import type { FindCommand, FindResult } from './find'
 import type { GitHubState } from './github'
+import type { PreviewPan } from './preview-view'
 import type { GuiSound } from './sounds'
 import type { SymbolImages } from './symbols'
 import type { TooltipRequest } from './tooltip'
@@ -48,6 +49,7 @@ import type {
   UnsentPart,
   VariationAction,
   Viewport,
+  ViewportFrame,
   WhileWorking,
   WindowState,
 } from './types'
@@ -152,6 +154,12 @@ export const Send = {
   setViewport: 'preview:viewport',
   addViewportPreset: 'preview:add-viewport-preset',
   zoomPreview: 'preview:zoom',
+  /** The pick overlay's ⌃/⌘ + wheel at a point over the page: zooms the preview's camera there */
+  zoomPreviewAt: 'preview:zoom-at',
+  /** Middle-button drag over the pick overlay: pans the preview's camera */
+  panPreview: 'preview:pan',
+  /** Fits the preview's camera to its viewport (the address bar's percent pill) */
+  fitPreview: 'preview:fit',
   setPreviewTarget: 'preview:target',
   watchDevice: 'device:watch',
   deviceInput: 'device:input',
@@ -323,6 +331,8 @@ export const Events = {
   /** Whether anyone can see the chat page (true) or it's out of sight (false) */
   chatSeen: 'chat:seen',
   morph: 'layout:morph',
+  /** Live device-frame geometry while panning or zooming the preview camera (`ViewportFrame`) */
+  previewFrame: 'preview:frame',
   /** The chat sidebar mid-slide (`SidebarSlide`) */
   sidebarSlide: 'layout:sidebar-slide',
   /** Main's motion needs the page's frames (true) or is done with them (false) */
@@ -617,8 +627,16 @@ export interface GuiApi {
    * there of that size takes the new name. Ignored outside CUSTOM_VIEWPORT_SIDE.
    */
   addViewportPreset(name: string, width: number, height: number): void
-  /** Zooms the viewport shown in (`step` 1), out (-1), or back to 100% or fitting (0) */
+  /** Zooms the viewport shown in (`step` 1), out (-1), or to 100% (0), like the View menu */
   zoomPreview(step: 1 | -1 | 0): void
+  /** Fits the viewport shown in the canvas again (the address bar's percent pill) */
+  fitPreview(): void
+  /** ⌃/⌘ + wheel over the pick overlay at `at` (its own pixels): zooms the preview there */
+  zoomPreviewAt(at: Point, deltaY: number, ctrlKey: boolean, metaKey: boolean): void
+  /** Middle-button drag over the pick overlay: pans the preview's camera */
+  panPreview(pan: PreviewPan): void
+  /** Live device-frame geometry during preview camera pans and zooms, without full state patches */
+  onPreviewFrame(cb: (frame: ViewportFrame) => void): Unsubscribe
   /**
    * Shows the project's page in the web preview or on a phone (`PreviewState.devices`), and
    * keeps it for the project. The phone already chosen, once it failed, is tried again.

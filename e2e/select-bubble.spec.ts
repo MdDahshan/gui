@@ -37,13 +37,21 @@ function views({ BrowserWindow, WebContentsView }: ElectronModule): Views | null
     (child): child is InstanceType<typeof WebContentsView> => child instanceof WebContentsView,
   )
   const chat = children.find((view) => view.webContents.getURL().endsWith('/chat.html'))
-  const preview = children.find((view) => /^https?:\/\//.test(view.webContents.getURL()))
-  if (!chat || !preview) return null
+  // The preview sits in its clipping View: its window bounds add the clip's.
+  const isPreview = (view: (typeof win.contentView.children)[number]) =>
+    view instanceof WebContentsView && /^https?:\/\//.test(view.webContents.getURL())
+  const clip = win.contentView.children.find(
+    (child) => !(child instanceof WebContentsView) && child.children.some(isPreview),
+  )
+  const preview = (clip ?? win.contentView).children.find(isPreview)
+  if (!chat || !(preview instanceof WebContentsView)) return null
   const morphing = (globalThis as { guiMorphing?: Set<number> }).guiMorphing?.size ?? 0
+  const local = preview.getBounds()
+  const outer = clip?.getBounds() ?? { x: 0, y: 0 }
   return {
     chat: chat.getBounds(),
     chatVisible: chat.getVisible(),
-    preview: preview.getBounds(),
+    preview: { ...local, x: local.x + outer.x, y: local.y + outer.y },
     morphing: morphing > 0,
   }
 }
