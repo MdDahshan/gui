@@ -13,6 +13,7 @@ import type { GuideStrips, Point, Rect, RulerGuide, RulersView } from '../shared
 import type { Inspector } from './inspector'
 import { getPrefs, MAX_GUIDES, prefsEvents, setPrefs } from './prefs'
 import { guardAppContents, loadRenderer, PRELOAD } from './renderer'
+import { lookupProjectSetting } from './worktree'
 
 /** A guide's grab strip across the page, in the view's pixels; its line is the middle one. */
 const STRIP = 7
@@ -84,6 +85,7 @@ export class Guides {
   private shown = getPrefs().rulers
   private root: string | null = null
   private guides: Guide[] = []
+  private clearedOwnGuides = false
   private nextId = 1
   private scroll: Point = { x: 0, y: 0 }
   /** The page in the window; null while it's out of sight (or not the app's page) */
@@ -291,10 +293,11 @@ export class Guides {
     const root = this.deps.root()
     if (root === this.root) return
     this.root = root
+    this.clearedOwnGuides = false
     this.drag = null
     this.hover = null
     this.scroll = { x: 0, y: 0 }
-    const saved = root ? (getPrefs().guides[root] ?? []) : []
+    const saved = root ? (lookupProjectSetting(getPrefs().guides, root) ?? []) : []
     this.guides = saved.map((guide) => ({ ...guide, id: String(this.nextId++) }))
   }
 
@@ -304,7 +307,11 @@ export class Guides {
    * other's guides. Guides that stay keep their ids, and so their strips. True when any changed.
    */
   private reload() {
-    const saved = this.root ? (getPrefs().guides[this.root] ?? []) : []
+    const saved = this.root
+      ? this.clearedOwnGuides
+        ? (getPrefs().guides[this.root] ?? [])
+        : (lookupProjectSetting(getPrefs().guides, this.root) ?? [])
+      : []
     const same = (a: RulerGuide, b: RulerGuide) => a.axis === b.axis && a.at === b.at
     const mine = [...this.guides]
     if (saved.length === mine.length && saved.every((guide, i) => same(guide, mine[i]))) {
@@ -323,6 +330,7 @@ export class Guides {
     if (!root) return
     const { [root]: _old, ...others } = getPrefs().guides
     const guides = this.guides.map(({ axis, at }) => ({ axis, at }))
+    this.clearedOwnGuides = guides.length === 0
     setPrefs({ guides: guides.length ? { ...others, [root]: guides } : others })
   }
 

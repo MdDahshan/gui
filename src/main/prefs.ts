@@ -54,6 +54,8 @@ export interface Prefs {
   recentModels: RecentModel[]
   /** Project roots the user switched Auto mode off for; every other project is in Auto (see ChatMeta.autoApprove) */
   askRoots: string[]
+  /** Linked worktrees the user explicitly switched to Auto mode, overriding an Ask-mode main checkout */
+  autoRoots: string[]
   /**
    * The user has had Auto mode explained in full, under the message box, as they sent their
    * first message with it on. From then on the Auto control's tooltip explains it.
@@ -116,6 +118,7 @@ const DEFAULTS: Prefs = {
   agentSettings: {},
   recentModels: [],
   askRoots: [],
+  autoRoots: [],
   autoNoteSeen: false,
   crashReports: true,
   shareUsage: true,
@@ -297,6 +300,7 @@ export function getPrefs(): Prefs {
       agentSettings: agentSettings(parsed.agentSettings),
       recentModels: parseRecents(parsed.recentModels),
       askRoots: roots(parsed.askRoots),
+      autoRoots: roots(parsed.autoRoots),
       autoNoteSeen: parsed.autoNoteSeen === true,
       crashReports:
         typeof parsed.crashReports === 'boolean' ? parsed.crashReports : DEFAULTS.crashReports,
@@ -351,6 +355,8 @@ export function getPrefs(): Prefs {
       apps: {},
       agentSettings: {},
       recentModels: [],
+      askRoots: [],
+      autoRoots: [],
       viewportPresets: [],
       guides: {},
       previewTargets: {},

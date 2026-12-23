@@ -72,6 +72,7 @@ Nothing runs until you approve it. The first time you open a project, Gui shows 
 - For a fresh clone, Gui offers to install missing dependencies and create `.env.local` from `.env.example`.
 - Plain HTML folders (`index.html` at the root with no `package.json` dev script) are served by Gui's built-in static server and reload automatically as files change, without needing Node.js.
 - In a monorepo, Gui asks which app to preview (or selects it automatically if you open an app subfolder like `shape/website`).
+- Opening a linked git worktree inherits your main checkout's start command, remembered monorepo app, Ask/Auto permission mode, preview target, ruler guides, and initial agent (for a new tab). Changes you make in the worktree stay local to that worktree, and new worktrees still ask before running scripts.
 - Click **New project…** (⇧⌘N) to start from Website, Dashboard, Mobile app (Expo on macOS), or Blank.
 - If your dev server restarts while the page is loading, Gui waits and loads the page once your app answers.
 - Any app on a local dev server works. For React (Vite and Next.js), Astro, and Expo, Gui also maps each element back to its source file and line.

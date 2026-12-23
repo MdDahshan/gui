@@ -5,6 +5,7 @@ import type { PackageManager, StartCommand, StartCommandInput } from '../shared/
 import { isLoopback } from './loopback'
 import { type DetectedProject, detectProject, realRelative, startsExpo } from './project'
 import { canonical, rootStore } from './root-store'
+import { mainWorktreeRoot } from './worktree'
 
 /**
  * Start commands set in Gui, by project root: how to start a project whose app Gui can't
@@ -25,22 +26,45 @@ const isStartCommand = (value: unknown): value is StartCommand => {
   )
 }
 
-const { load, update } = rootStore('start-commands.json', isStartCommand)
+const isStartCommandEntry = (value: unknown): value is StartCommand | null =>
+  value === null || isStartCommand(value)
+
+const { load, update } = rootStore('start-commands.json', isStartCommandEntry)
 
 export async function getStartCommand(root: string): Promise<StartCommand | null> {
-  return (await load())[await canonical(root)] ?? null
+  const saved = await load()
+  const path = await canonical(root)
+  if (Object.hasOwn(saved, path)) return saved[path] ?? null
+  const main = mainWorktreeRoot(path)
+  const inherited = main ? (saved[main] ?? null) : null
+  if (!inherited) return null
+  if (inherited.dir) {
+    const dirPath = join(path, inherited.dir)
+    const rel = await realRelative(path, dirPath)
+    const isDir = await stat(dirPath).then(
+      (info) => info.isDirectory(),
+      () => false,
+    )
+    if (rel === null || !isDir) return null
+  }
+  return inherited
 }
 
 export async function listStartCommands() {
-  return Object.entries(await load()).map(([root, start]) => ({ root, start }))
+  return Object.entries(await load()).flatMap(([root, start]) => (start ? [{ root, start }] : []))
 }
 
 /** Saves `start` for the project; null goes back to what Gui detects. */
 export async function saveStartCommand(root: string, start: StartCommand | null) {
   const path = await canonical(root)
+  const main = start === null ? mainWorktreeRoot(path) : null
   await update((saved) => {
     const { [path]: _old, [root]: _given, ...rest } = saved
-    return start ? { ...rest, [path]: start } : rest
+    if (start) return { ...rest, [path]: start }
+    // If the main worktree has a custom command, record an explicit opt-out for this linked
+    // worktree so "Use detected" doesn't immediately fall back to main's command.
+    if (main && saved[main]) return { ...rest, [path]: null }
+    return rest
   })
 }
 

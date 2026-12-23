@@ -152,6 +152,7 @@ import { Guides } from './guides'
 import {
   chatReferences,
   claimHistoryFile,
+  historyFile,
   listArchived,
   loadHistory,
   releaseHistoryFile,
@@ -220,6 +221,7 @@ import {
   agreedScripts,
   type CurrentScripts,
   changedInstalls,
+  isOwnAppPick,
   scriptsOf,
   startChanged,
 } from './start-scripts'
@@ -279,6 +281,7 @@ import { recordTestSound, WaitingNotice } from './waiting-notice'
 import { isPublicWebsite, LOCAL_ADDRESS } from './web-session'
 import { Website, type WebsiteHooks } from './website'
 import { focusWindow, showWindow } from './window-presentation'
+import { lookupProjectSetting, mainWorktreeRoot } from './worktree'
 
 export type { TabHost, TabState } from './tab-host'
 
@@ -1458,16 +1461,37 @@ export class ProjectTab implements ChatPanelOwner {
       if (!resources.claim(file) || !current()) return
       const defaultPm = await nodeRuntime.defaultPackageManager()
       if (!current()) return
+      const mainRoot = mainWorktreeRoot(root)
       const [{ project, apps, choosing }, saved, branch] = await Promise.all([
-        resolveProject(root, getPrefs().apps[root] ?? null, defaultPm),
+        resolveProject(root, lookupProjectSetting(getPrefs().apps, root) ?? null, defaultPm),
         loadHistory(file),
         branchStatus(root),
       ])
+      // Brand-new linked worktree tab: inherit the main worktree's active agent if enabled.
+      let inheritedAgent: AgentId | null = null
+      if (!saved && mainRoot) {
+        const mainSaved = await loadHistory(await historyFile(mainRoot)).catch(() => null)
+        if (mainSaved?.agentId && !getPrefs().disabledAgents.includes(mainSaved.agentId)) {
+          inheritedAgent = mainSaved.agentId
+        }
+      }
       // Several apps and none picked yet: nothing runs until the user chooses one.
       const setup = await detectSetup(project, choosing ? apps : null, defaultPm)
       if (!current()) return
 
-      if (!(await this.attachChat(root, file, saved, resources, current, null, holdChat))) return
+      if (
+        !(await this.attachChat(
+          root,
+          file,
+          saved,
+          resources,
+          current,
+          null,
+          holdChat,
+          inheritedAgent,
+        ))
+      )
+        return
 
       // The agent, checkpoints and history stay at the root; only the dev server moves into the app.
       const devServer = new DevServer(appRoot(project))
@@ -2294,6 +2318,7 @@ export class ProjectTab implements ChatPanelOwner {
     current: () => boolean,
     board: BoardSession | null,
     holdChat: boolean,
+    inheritedAgent: AgentId | null = null,
   ) {
     const tools = this.createPreviewTools(resources, current, board)
     this.resources.previewTools = tools
@@ -2335,7 +2360,7 @@ export class ProjectTab implements ChatPanelOwner {
     // Made now, or once the user shows the chat of an opening that began without one.
     const startChat = () => {
       if (!current()) return
-      this.startChat(root, file, saved, resources, recordings, current, board)
+      this.startChat(root, file, saved, resources, recordings, current, board, inheritedAgent)
     }
     if (holdChat) {
       resources.heldChat = startChat
@@ -2361,6 +2386,7 @@ export class ProjectTab implements ChatPanelOwner {
     recordings: Recordings,
     current: () => boolean,
     board: BoardSession | null,
+    inheritedAgent: AgentId | null = null,
   ) {
     // Opening doesn't wait for the shell's environment, still loading just after launch:
     // checkpoints' git, the agent and the dev server each wait for it before they spawn.
@@ -2371,7 +2397,7 @@ export class ProjectTab implements ChatPanelOwner {
       keepDirs: board ? [FRAMES_DIR, 'assets'] : undefined,
     })
     const chat = new ChatController(root, checkpoints, {
-      agentId: this.state.agentId,
+      agentId: inheritedAgent ?? this.state.agentId,
       docked: getPrefs().chatSidebar,
       saved,
       historyFile: file,
@@ -2667,7 +2693,8 @@ export class ProjectTab implements ChatPanelOwner {
         await this.keepScripts(project.root, agreedScripts(now, true, null))
         return this.agreed()
       }
-      const picked = !!project.appDir && getPrefs().apps[project.root] === project.appDir
+      // Only an app pick made on this checkout itself counts as consent to run its script.
+      const picked = isOwnAppPick(getPrefs().apps, project.root, project.appDir)
       const changed = startChanged(project, now, saved, picked)
       const installsChanged = installing ? changedInstalls(saved.installs, now.installs) : []
       if (!changed && installsChanged.length === 0) {
@@ -2882,7 +2909,7 @@ export class ProjectTab implements ChatPanelOwner {
     const defaultPm = await nodeRuntime.defaultPackageManager()
     const { project, apps, choosing } = await resolveProject(
       root,
-      getPrefs().apps[root] ?? null,
+      lookupProjectSetting(getPrefs().apps, root) ?? null,
       defaultPm,
     )
     if (!project.devCommand && !project.staticSite && !choosing) return
@@ -3335,7 +3362,9 @@ export class ProjectTab implements ChatPanelOwner {
   private showSavedTarget() {
     const { project, preview } = this.state
     if (!project) return
-    const target = getPrefs().previewTargets[project.root] ?? (project.expo ? 'iphone' : 'web')
+    const target =
+      lookupProjectSetting(getPrefs().previewTargets, project.root) ??
+      (project.expo ? 'iphone' : 'web')
     if (target !== preview.target) this.showTarget(target)
   }
 
@@ -5964,7 +5993,7 @@ export class ProjectTab implements ChatPanelOwner {
     const defaultPm = await nodeRuntime.defaultPackageManager()
     const { project, apps, choosing } = await resolveProject(
       root,
-      getPrefs().apps[root] ?? null,
+      lookupProjectSetting(getPrefs().apps, root) ?? null,
       defaultPm,
     )
     const setup = await detectSetup(project, choosing ? apps : null, defaultPm)
