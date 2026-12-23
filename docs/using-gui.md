@@ -71,8 +71,9 @@ Nothing runs until you approve it. The first time you open a project, Gui shows 
 
 - For a fresh clone, Gui offers to install missing dependencies and create `.env.local` from `.env.example`.
 - Plain HTML folders (`index.html` at the root with no `package.json` dev script) are served by Gui's built-in static server and reload automatically as files change, without needing Node.js.
+- If a project has no lockfile and names no package manager, Gui uses npm, or Bun if your computer has Bun and no Node.js.
 - In a monorepo, Gui asks which app to preview (or selects it automatically if you open an app subfolder like `shape/website`).
-- Opening a linked git worktree inherits your main checkout's start command, remembered monorepo app, Ask/Auto permission mode, preview target, ruler guides, and initial agent (for a new tab). Changes you make in the worktree stay local to that worktree, and new worktrees still ask before running scripts.
+- A linked git worktree starts with its main checkout's start command, monorepo app, Ask/Auto mode, preview target (web or iPhone), ruler guides, and, until it has a chat of its own, agent. Changes you make there stay in that worktree, and Gui still asks before running a new worktree's scripts.
 - Click **New project…** (⇧⌘N) to start from Website, Dashboard, Mobile app (Expo on macOS), or Blank.
 - If your dev server restarts while the page is loading, Gui waits and loads the page once your app answers.
 - Any app on a local dev server works. For React (Vite and Next.js), Astro, and Expo, Gui also maps each element back to its source file and line.
@@ -190,7 +191,7 @@ Choose **Custom Size…** in the viewport menu to add your own width and height 
 
 When a device frame is larger than your window, Gui scales it down to fit while keeping the page laid out at the full device size. Your agent always knows which viewport you are looking at.
 
-Use ⌘+ and ⌘−, or Ctrl/⌘+scroll (or a trackpad pinch), to zoom the preview from 5% to 200% around the pointer. Drag with the middle mouse button to pan around (including in Design mode). Press ⌘0 for 100%, or click the zoom pill in the address bar to fit the viewport again. The page keeps its layout size (Desktop at the canvas size, device frames at their own), and selection and screenshots work at any zoom level. Press ⌘\ for Focus mode to hide everything except the preview, and ⌘\ or Esc to exit.
+Use ⌘+ and ⌘− to zoom the preview from 5% to 200%, or Ctrl/⌘+scroll (or a trackpad pinch) to zoom around the pointer. Drag with the middle mouse button to pan around (including in Design mode). Press ⌘0 for 100%, or click the zoom pill in the address bar to fit the viewport again. The page keeps its layout size (Desktop at the canvas size, device frames at their own), and selection and screenshots work at any zoom level. Press ⌘\ for Focus mode to hide everything except the preview, and ⌘\ or Esc to exit.
 
 ### iPhone and Expo (macOS)
 

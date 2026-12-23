@@ -163,7 +163,20 @@ const shortcuts = [
       Missing dependencies install in the same step, and if a project has <code>.env.example</code>,
       Gui offers to create <code>.env.local</code>.
     </li>
+    <li>
+      A plain folder with an <code>index.html</code> works too, with no <code>package.json</code> or
+      Node.js. The preview reloads when a file changes.
+    </li>
+    <li>
+      If a project has no lockfile and names no package manager, Gui uses npm, or Bun if your
+      computer has Bun and no Node.js.
+    </li>
     <li>In a monorepo, Gui asks which app to preview.</li>
+    <li>
+      A linked git worktree starts with its main checkout’s settings, such as the start command,
+      Auto or Ask, and guides. Changes you make there stay in that worktree, and Gui still asks
+      before running a new worktree’s scripts.
+    </li>
     <li>
       Any local web app works. For React (Vite and Next.js), Astro, and Expo, Gui also maps every
       element back to its source file and line.

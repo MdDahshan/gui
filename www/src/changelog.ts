@@ -11,6 +11,16 @@ export interface Release {
 
 export const releases: Release[] = [
   {
+    version: '0.1.0-alpha.49',
+    date: '2026-12-22',
+    changes: [
+      'Zoom the preview around the pointer with a trackpad pinch or Ctrl/⌘+scroll, from 5% to 200%, and drag with the middle mouse button to move it. The page keeps its layout, and an app that uses these gestures itself still gets them. ⌘0 is now 100% at every screen size; click the percent in the address bar to fit the page again.',
+      'Open a plain folder with an index.html, with no package.json or Node.js needed. The preview reloads when a file changes and stays where you scrolled.',
+      'If your computer has Bun but no Node.js, Gui now uses Bun for new projects and for projects that don’t name a package manager or have a lockfile, instead of asking to set up Node.js.',
+      'A linked git worktree now starts with its main checkout’s settings: start command, monorepo app, Auto or Ask, web or iPhone preview, guides and agent. Changes you make in the worktree stay there, and Gui still asks before it runs a new worktree’s scripts.',
+    ],
+  },
+  {
     version: '0.1.0-alpha.48',
     date: '2026-12-22',
     changes: [

@@ -26,6 +26,7 @@ Official builds update themselves automatically. iPhone and Expo previews need A
 
 ## What it does
 
+- Open any local web app, or a plain folder with an `index.html` (no `package.json` or Node.js needed).
 - Point at elements or drag around an area in design mode (⌘D). Your agent gets a screenshot, the HTML and styles, and the source file and line.
 - Click a selected badge to attach an inline note, hold Option/Alt to measure spacing, double-click text to edit it in place, or ask for variations to flip through live code options.
 - Run the coding agent already on your computer with your own login and plan. Gui does not include a model.
