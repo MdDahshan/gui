@@ -255,6 +255,7 @@ You can also ask the agent to screenshot a public website as a reference (`"make
 
 - Press ⇧⌘E (or right-click a frame) to export as PNG (1×, 2×, or 3×), PDF, or HTML. **Export All Frames…** exports the entire canvas, grouped into folders by section.
 - Right-click any frame and choose **Turn into Project…** to create a standalone Vite project from it and open it in a new tab.
+- A canvas made outside Gui, cloned, or moved to another folder opens without asking. Your first message asks before your agent works in it, and **Settings → Projects** can revoke that.
 - You can store a canvas in any folder inside a git repository. When a turn changes that folder, Gui offers **Commit to git** (and an optional **Commit After Each Turn** menu option) that stages and commits only the canvas folder.
 
 ## Connecting other agents
@@ -268,7 +269,7 @@ Claude Code, Codex, Cursor, or T3 Code running outside Gui (in your terminal or 
 External agents act on Gui's front window while Gui is open and signed in:
 
 - Select elements in design mode in Gui, and your external agent reads them via `gui_selection`.
-- Agents can list and open recent projects or canvases (`gui_list`, `gui_open`, `gui_status`). Opening a folder Gui has never seen asks you in Gui first, and projects still ask before starting a dev server.
+- Agents can list and open recent projects or canvases (`gui_list`, `gui_open`, `gui_status`). Opening a project folder Gui has never seen asks you in Gui first, and projects still ask before starting a dev server.
 - Tabs opened by an external agent keep Gui's own chat and agent paused until you open chat (⌘B).
 - Shell commands, dev server restart and start-command changes, website opening, and variations stay exclusive to Gui's built-in agent.
 

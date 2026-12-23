@@ -370,8 +370,11 @@ const CHROME_ESC_FREE = `(() => {
 type ShownConsent = Omit<SetupConsent, 'id'>
 /** The worktree menu opens within this, saying so when the list isn't there (a dead network disk) */
 const WORKTREES_WAIT_MS = 6000
+/** Why the agent working in a folder needs the user's agreement, for what's in it. */
+const agentSettings = (what: 'project' | 'canvas') =>
+  `the ${what}’s own agent settings (like .claude/settings.json), which can run commands on ${YOUR_COMPUTER}`
 /** One agreement covers the agent too: the card says so under what runs. */
-const AGENT_TOO = `Your agent will work in this folder too. It loads the project’s own agent settings (like .claude/settings.json), which can run commands on ${YOUR_COMPUTER}. Only start projects you trust.`
+const AGENT_TOO = `Your agent will work in this folder too. It loads ${agentSettings('project')}. Only start projects you trust.`
 /** A project trusted to run a start command set in Gui, and nothing of its own yet */
 const NOTHING_AGREED: TrustedScripts = { starts: {}, installs: null }
 /** The package.json a script is in, as the trust prompt names it: the app's folder's or the root's. */
@@ -2435,6 +2438,7 @@ export class ProjectTab implements ChatPanelOwner {
       board: board ? () => this.promptBoard() : undefined,
       startupReport: (tools) => startupReport(this.state, this.getLogs(), tools),
       layout: board ? boardLayout(board, checkpoints, current) : undefined,
+      askTrust: board ? () => this.confirmCanvas(board, resources) : undefined,
     })
     this.bindChat(chat, this.waitingNotice(chat, root, resources))
     resources.chat = chat
@@ -2783,6 +2787,31 @@ export class ProjectTab implements ChatPanelOwner {
       details: [{ text: AGENT_TOO }],
     }
     return this.askOnCard(project, consent, scripts, agreed, null)
+  }
+
+  /**
+   * A canvas Gui didn't make here (written by another tool, cloned, moved) opens to look at
+   * without asking. It has no card, so the first message asks, in a sheet only the user can
+   * answer, about the canvas this opening is on. As in `confirmFolder`, agreeing keeps nothing
+   * as agreed to run: the folder opened as a project one day still asks before its scripts run.
+   */
+  private async confirmCanvas(board: BoardSession, resources: ProjectResources) {
+    const { generation, signal } = resources
+    const scripts = (await trustedScripts(board.root)) ?? NOTHING_AGREED
+    if (!resources.stillCurrent(generation)) return false
+    return this.askToTrust(
+      board.root,
+      {
+        message: `Let your agent work in ${promptName(board.name)}?`,
+        // The canvas names itself, so the folder is there too, in full.
+        detail: `Your agent loads ${agentSettings('canvas')}. Only continue with canvases you trust.\n\n${promptName(board.root, board.root.length)}`,
+        buttons: ['Continue', 'Not Now'],
+        // Return just sent the message: a second press mustn't be what agrees.
+        defaultId: 1,
+        signal,
+      },
+      scripts,
+    )
   }
 
   /**
