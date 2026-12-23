@@ -1,5 +1,5 @@
 import { afterEach, expect, mock, spyOn, test } from 'bun:test'
-import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import type { SavedChat } from '../src/main/history'
@@ -112,6 +112,9 @@ test('stale, malformed and oversized summaries rebuild safely; empty/image-only 
   const { root, file } = await project()
   await new HistoryWriter(file, () => chat('Older')).close()
   await writeFile(file, serializeHistory(chat('Newer')))
+  // As long as the older one, so only its time tells them apart: Windows can save both in one tick.
+  const later = new Date(Date.now() + 1000)
+  await utimes(file, later, later)
   expect(await lastMessage(root)).toEqual({ prompt: 'Newer', at: 1 })
   await writeFile(summaryFile(file), '{invalid')
   expect(await lastMessage(root)).toEqual({ prompt: 'Newer', at: 1 })
