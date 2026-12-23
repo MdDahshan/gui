@@ -179,7 +179,11 @@ export async function readPackageJson(dir: string): Promise<PackageJson | null> 
   }
 }
 
-export async function detectPackageManager(root: string, pkg: PackageJson | null) {
+export async function detectPackageManager(
+  root: string,
+  pkg: PackageJson | null,
+  fallback: PackageManager = 'npm',
+) {
   const declared = pkg?.packageManager?.split('@')[0]
   if (declared === 'bun' || declared === 'pnpm' || declared === 'yarn' || declared === 'npm') {
     return declared
@@ -187,7 +191,7 @@ export async function detectPackageManager(root: string, pkg: PackageJson | null
   for (const [file, pm] of LOCKFILES) {
     if (await exists(join(root, file))) return pm
   }
-  return 'npm'
+  return fallback
 }
 
 function scriptOf(pkg: PackageJson | null, name: string): DevScript | null {
@@ -726,9 +730,10 @@ export interface DetectedProject {
 export async function detectProject(
   root: string,
   preferredApp: string | null = null,
+  fallback: PackageManager = 'npm',
 ): Promise<DetectedProject> {
   const pkg = await readPackageJson(root)
-  const packageManager = await detectPackageManager(root, pkg)
+  const packageManager = await detectPackageManager(root, pkg, fallback)
   const base = { root, name: pkg?.name || basename(root), packageManager }
   const rootChoice = chooseDevScript(pkg)
   const run = (

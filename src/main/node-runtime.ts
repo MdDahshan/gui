@@ -7,7 +7,7 @@ import type { NodeSetup, PackageManager } from '../shared/types'
 import { replaceFile } from './atomic-file'
 import { download } from './download'
 import { describeError } from './errors'
-import { findExecutable } from './executables'
+import { defaultPackageManagerForPath, findExecutable } from './executables'
 import { NODE, nodeBinDir, nodeExecutable, nodeRoot } from './node-paths'
 import { tarPath } from './os'
 import { execFile } from './process'
@@ -52,6 +52,12 @@ class NodeRuntime extends EventEmitter<{ change: [setup: NodeSetup] }> {
     if (packageManager === 'bun') return false
     const env = await getShellEnv()
     return (await findExecutable('node', env.PATH)) === null
+  }
+
+  /** Package manager default for projects with no declared packageManager or lockfile. */
+  async defaultPackageManager(): Promise<PackageManager> {
+    const env = await getShellEnv()
+    return defaultPackageManagerForPath(env.PATH)
   }
 
   /** The `bin` folder of Gui's Node.js once it's installed; null before. */

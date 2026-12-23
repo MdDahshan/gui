@@ -114,11 +114,19 @@ const NODE_TOOLS = new Set(['node', 'npm', 'npx', 'pnpm', 'pnpx', 'yarn', 'corep
 /**
  * Whether getting the project going needs Node.js: anything Gui detects or installs does,
  * and so does an empty project the agent will build. A plain static HTML project (with no
- * dependencies to install), or a start command of the user's own that runs something else
- * (`python manage.py runserver`) with nothing to install, doesn't.
+ * dependencies to install), a Bun project (when every install uses Bun too), or a start
+ * command of the user's own that runs something else (`python manage.py runserver`) with
+ * nothing to install, doesn't.
  */
 export function needsNode(project: ProjectInfo, installs: InstallTarget[]) {
   if (project.staticSite && installs.length === 0) return false
+  if (
+    !project.custom &&
+    project.packageManager === 'bun' &&
+    installs.every((target) => target.packageManager === 'bun')
+  ) {
+    return false
+  }
   if (!project.custom || installs.length > 0) return true
   return NODE_TOOLS.has(firstCommandWord(project.custom.command))
 }

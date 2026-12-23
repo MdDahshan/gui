@@ -1456,13 +1456,15 @@ export class ProjectTab implements ChatPanelOwner {
       if (!current()) return
       file = await claimHistoryFile(root)
       if (!resources.claim(file) || !current()) return
+      const defaultPm = await nodeRuntime.defaultPackageManager()
+      if (!current()) return
       const [{ project, apps, choosing }, saved, branch] = await Promise.all([
-        resolveProject(root, getPrefs().apps[root] ?? null),
+        resolveProject(root, getPrefs().apps[root] ?? null, defaultPm),
         loadHistory(file),
         branchStatus(root),
       ])
       // Several apps and none picked yet: nothing runs until the user chooses one.
-      const setup = await detectSetup(project, choosing ? apps : null)
+      const setup = await detectSetup(project, choosing ? apps : null, defaultPm)
       if (!current()) return
 
       if (!(await this.attachChat(root, file, saved, resources, current, null, holdChat))) return
@@ -2877,9 +2879,14 @@ export class ProjectTab implements ChatPanelOwner {
     const devServer = this.resources.devServer
     const root = this.state.project?.root
     if (!devServer || !root || this.resources.chat?.turnRunning) return
-    const { project, apps, choosing } = await resolveProject(root, getPrefs().apps[root] ?? null)
+    const defaultPm = await nodeRuntime.defaultPackageManager()
+    const { project, apps, choosing } = await resolveProject(
+      root,
+      getPrefs().apps[root] ?? null,
+      defaultPm,
+    )
     if (!project.devCommand && !project.staticSite && !choosing) return
-    const setup = await detectSetup(project, choosing ? apps : null)
+    const setup = await detectSetup(project, choosing ? apps : null, defaultPm)
     if (devServer !== this.resources.devServer || !this.appWatcher) return
     this.stopWatchingForApp()
     this.apps = apps
@@ -5649,13 +5656,14 @@ export class ProjectTab implements ChatPanelOwner {
     if (!nodeMissing && !this.missingCommand) return
     if (devServer.status === 'running' || devServer.status === 'starting') return
     this.missingCommand = false
-    void (nodeMissing ? this.setUpAndStart() : this.retryStartup())
+    void this.retryStartup()
   }
 
   /** What to install before starting: after a failed install, all of it again. */
   private async installsFor(project: ProjectInfo) {
-    if (this.state.setup?.dependencies === 'failed') return installTargets(project)
-    return installsNeeded(project)
+    const defaultPm = await nodeRuntime.defaultPackageManager()
+    if (this.state.setup?.dependencies === 'failed') return installTargets(project, defaultPm)
+    return installsNeeded(project, defaultPm)
   }
 
   /**
@@ -5705,7 +5713,7 @@ export class ProjectTab implements ChatPanelOwner {
         return false
       }
       try {
-        await recordInstalled(project, target.dir)
+        await recordInstalled(project, target.dir, await nodeRuntime.defaultPackageManager())
       } catch (error) {
         console.error('[gui] failed to record the installed dependencies', error)
         if (current()) {
@@ -5878,7 +5886,8 @@ export class ProjectTab implements ChatPanelOwner {
     this.switchingApp = devServer
     try {
       await devServer.stopAndWait()
-      const { project } = await detectProject(root, dir)
+      const defaultPm = await nodeRuntime.defaultPackageManager()
+      const { project } = await detectProject(root, dir, defaultPm)
       const env = await detectEnv(root, project.appDir)
       if (devServer !== this.resources.devServer) return
       devServer.setCwd(appRoot(project))
@@ -5952,8 +5961,13 @@ export class ProjectTab implements ChatPanelOwner {
     this.staticReloadQueued = false
     devServer.clearExit()
     await devServer.stopAndWait()
-    const { project, apps, choosing } = await resolveProject(root, getPrefs().apps[root] ?? null)
-    const setup = await detectSetup(project, choosing ? apps : null)
+    const defaultPm = await nodeRuntime.defaultPackageManager()
+    const { project, apps, choosing } = await resolveProject(
+      root,
+      getPrefs().apps[root] ?? null,
+      defaultPm,
+    )
+    const setup = await detectSetup(project, choosing ? apps : null, defaultPm)
     if (devServer !== this.resources.devServer) return
     this.apps = apps
     devServer.setCwd(appRoot(project))

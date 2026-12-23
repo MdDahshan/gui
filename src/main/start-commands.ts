@@ -1,7 +1,7 @@
 import { stat } from 'node:fs/promises'
 import { join, posix } from 'node:path'
 import { THIS_COMPUTER } from '../shared/platform'
-import type { StartCommand, StartCommandInput } from '../shared/types'
+import type { PackageManager, StartCommand, StartCommandInput } from '../shared/types'
 import { isLoopback } from './loopback'
 import { type DetectedProject, detectProject, realRelative, startsExpo } from './project'
 import { canonical, rootStore } from './root-store'
@@ -102,9 +102,10 @@ export async function validateStartCommand(
 export async function resolveProject(
   root: string,
   preferredApp: string | null,
+  fallback: PackageManager = 'npm',
 ): Promise<DetectedProject> {
   const [detected, custom] = await Promise.all([
-    detectProject(root, preferredApp),
+    detectProject(root, preferredApp, fallback),
     getStartCommand(root),
   ])
   if (!custom) return detected

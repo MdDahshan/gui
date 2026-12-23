@@ -58,9 +58,10 @@ export function packageManagerOf(command: string): PackageManager | null {
 export async function detectSetup(
   project: ProjectInfo,
   apps: WorkspaceApp[] | null,
+  fallback: PackageManager = 'npm',
 ): Promise<ProjectSetup | null> {
   const [installs, env] = await Promise.all([
-    apps ? [] : installsNeeded(project),
+    apps ? [] : installsNeeded(project, fallback),
     detectEnv(project.root, project.appDir),
   ])
   return settleSetup({ apps, dependencies: installs.length ? 'missing' : 'ok', env })
@@ -123,14 +124,17 @@ const fileStampCache = new Map<
  * app runs in when that has a package.json of its own outside the root's workspaces (an
  * app in `web/` next to a backend). Each comes with its stamp.
  */
-export async function installTargets(project: ProjectInfo): Promise<InstallTarget[]> {
+export async function installTargets(
+  project: ProjectInfo,
+  fallback: PackageManager = 'npm',
+): Promise<InstallTarget[]> {
   const { root, appDir } = project
   const rootPkg = await readPackageJson(root)
   const targets: InstallTarget[] = []
   const workspaces = await expandPatterns(root, await workspacePatterns(root, rootPkg))
   if (rootPkg && declaresDependencies(rootPkg)) {
     const [packageManager, stamp] = await Promise.all([
-      detectPackageManager(root, rootPkg),
+      detectPackageManager(root, rootPkg, fallback),
       dependencyStamp(root, rootPkg, workspaces),
     ])
     targets.push({ dir: '', packageManager, stamp })
@@ -140,7 +144,7 @@ export async function installTargets(project: ProjectInfo): Promise<InstallTarge
     if (appPkg && declaresDependencies(appPkg)) {
       const dir = join(root, appDir)
       const [packageManager, stamp] = await Promise.all([
-        detectPackageManager(dir, appPkg),
+        detectPackageManager(dir, appPkg, fallback),
         dependencyStamp(dir, appPkg, []),
       ])
       targets.push({ dir: appDir, packageManager, stamp })
@@ -155,9 +159,12 @@ export async function installTargets(project: ProjectInfo): Promise<InstallTarge
  * (a `git pull`, the agent adding a package). One Gui never installed but that has its
  * node_modules is taken as installed, and its stamp recorded from then on.
  */
-export async function installsNeeded(project: ProjectInfo): Promise<InstallTarget[]> {
+export async function installsNeeded(
+  project: ProjectInfo,
+  fallback: PackageManager = 'npm',
+): Promise<InstallTarget[]> {
   const [targets, recorded] = await Promise.all([
-    installTargets(project),
+    installTargets(project, fallback),
     installedStamps(project.root),
   ])
   const needed: InstallTarget[] = []
@@ -175,8 +182,12 @@ export async function installsNeeded(project: ProjectInfo): Promise<InstallTarge
 }
 
 /** After an install succeeds: what it installed from (lockfiles change as it runs). */
-export async function recordInstalled(project: ProjectInfo, dir: string) {
-  const target = (await installTargets(project)).find((t) => t.dir === dir)
+export async function recordInstalled(
+  project: ProjectInfo,
+  dir: string,
+  fallback: PackageManager = 'npm',
+) {
+  const target = (await installTargets(project, fallback)).find((t) => t.dir === dir)
   if (target) await recordInstall(project.root, dir, target.stamp)
 }
 
