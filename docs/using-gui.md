@@ -243,7 +243,7 @@ A canvas is a freeform workspace for designing pages without a project folder or
 
 - Scroll to pan, and pinch or ⌘-scroll to zoom. Press H for the Hand tool (or hold Space), V for Move, and hold Z to zoom (click to zoom in, Option/Alt-click out, or drag an area). Press ⇧1 or ⌘0 to fit everything, ⇧2 to fit the selection, and ⇧0 for 100%.
 - Click or drag across empty space (or Shift-click) to select frames. Your next chat message applies to what is selected. Use ⌘D to duplicate, ⌘C / ⌘X / ⌘V to copy or move frames (even across canvases), arrow keys to nudge (Shift for 10 px), Delete to remove, and ⌘Z / ⇧⌘Z for undo and redo.
-- Click **+ Frame** for Desktop, Tablet, or Mobile frames. Press ⌥⌘G (or right-click → Add Section) to group selected frames in a named section that moves and resizes with them.
+- Click **+ Frame** for Desktop, Tablet, or Mobile frames. Press ⌥⌘G (or right-click → Add Section) to group selected frames in a named section that moves and resizes with them. Click a section's name to select it, and Shift-click more names to move several sections together. Delete removes the sections and keeps their frames.
 
 ### Live preview and website references
 
