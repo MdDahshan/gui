@@ -895,6 +895,9 @@ export class ProjectTab implements ChatPanelOwner {
   private startedSignature: string | null = null
   /** Its start files changed mid-turn: restart once the turn is over. */
   private restartAfterTurn = false
+  /** Settles once an in-flight static-site reload (and any queued follow-up) finishes. */
+  private staticReload: Promise<void> | null = null
+  private staticReloadQueued = false
   /** When Gui last restarted the app by itself, for MAX_AUTO_RESTARTS */
   private autoRestarts: number[] = []
 
@@ -1469,6 +1472,7 @@ export class ProjectTab implements ChatPanelOwner {
       devServer.on('data', (chunk) => this.send(Events.logs, chunk))
       devServer.on('line', (line) => this.problems.addServerLine(line))
       devServer.on('change', (state) => this.onDevServer(state))
+      devServer.on('staticChange', () => this.onStaticFilesChanged())
       this.resources.devServer = devServer
       this.apps = apps
 
@@ -1483,7 +1487,7 @@ export class ProjectTab implements ChatPanelOwner {
       this.layout()
       track('project_opened', { framework: startFramework(project, choosing) })
 
-      if (!project.devCommand && !choosing) this.watchForApp(project.root)
+      if (!project.devCommand && !project.staticSite && !choosing) this.watchForApp(project.root)
 
       void this.setUpAndStart()
       const recent = await withChats(await addRecent({ root, name: project.name }))
@@ -2839,12 +2843,13 @@ export class ProjectTab implements ChatPanelOwner {
 
   /**
    * A project with no dev script yet, like a new empty one, gets one once the agent (or the
-   * user) writes its package.json. Gui starts it then, instead of waiting for a reopen.
+   * user) writes its package.json or an index.html. Gui starts it then, instead of waiting for
+   * a reopen.
    */
   private watchForApp(root: string) {
     try {
       this.appWatcher = watch(root, (_event, name) => {
-        if (name && name !== 'package.json') return
+        if (name && name !== 'package.json' && name !== 'index.html') return
         if (this.appCheckTimer) clearTimeout(this.appCheckTimer)
         this.appCheckTimer = setTimeout(() => {
           this.appCheckTimer = null
@@ -2873,7 +2878,7 @@ export class ProjectTab implements ChatPanelOwner {
     const root = this.state.project?.root
     if (!devServer || !root || this.resources.chat?.turnRunning) return
     const { project, apps, choosing } = await resolveProject(root, getPrefs().apps[root] ?? null)
-    if (!project.devCommand && !choosing) return
+    if (!project.devCommand && !project.staticSite && !choosing) return
     const setup = await detectSetup(project, choosing ? apps : null)
     if (devServer !== this.resources.devServer || !this.appWatcher) return
     this.stopWatchingForApp()
@@ -2906,6 +2911,8 @@ export class ProjectTab implements ChatPanelOwner {
     this.consent = null
     this.startedSignature = null
     this.restartAfterTurn = false
+    this.staticReload = null
+    this.staticReloadQueued = false
     this.autoRestarts = []
     this.cancelRehighlight()
     if (this.rehighlightTimer) clearTimeout(this.rehighlightTimer)
@@ -5567,7 +5574,16 @@ export class ProjectTab implements ChatPanelOwner {
       if (devServer !== this.resources.devServer || pathFirst === 'installing') return
       devServer.setPathFirst(pathFirst)
       if (this.state.setup?.node) this.patchSetup({ node: null })
-      if (!project.devCommand) return void (await this.confirmFolder(project, agreed))
+      if (!project.devCommand) {
+        if (!(await this.confirmFolder(project, agreed))) return
+        if (!project.staticSite || devServer !== this.resources.devServer) return
+        this.watchStartFiles(project)
+        const signature = await startSignature(project)
+        if (devServer !== this.resources.devServer) return
+        this.startedSignature = signature
+        await devServer.startStatic(appRoot(project))
+        return
+      }
       if (project.custom?.url && !project.expo) {
         const checked = validateStartCommandUrl(project.custom.url)
         if ('error' in checked) return devServer.fail(checked.error)
@@ -5725,6 +5741,96 @@ export class ProjectTab implements ChatPanelOwner {
     })
   }
 
+  /**
+   * A visible file in a plain HTML project changed: reload the preview right away (including
+   * during an agent turn, like a dev server's HMR) while keeping the scroll position.
+   * Serializes overlapping changes so a second reload never reads scroll `[0, 0]` mid-load.
+   */
+  private onStaticFilesChanged() {
+    if (this.disposed || !this.state.project?.staticSite || !this.appPageShown()) return
+    if (this.staticReload) {
+      this.staticReloadQueued = true
+      return
+    }
+    const resources = this.resources
+    const generation = resources.generation
+    const run = (async () => {
+      do {
+        this.staticReloadQueued = false
+        await this.reloadStaticPreservingScroll(resources, generation)
+      } while (
+        this.staticReloadQueued &&
+        !this.disposed &&
+        resources.stillCurrent(generation) &&
+        this.state.project?.staticSite &&
+        this.appPageShown()
+      )
+    })().finally(() => {
+      if (this.staticReload === run) {
+        this.staticReload = null
+        this.staticReloadQueued = false
+      }
+    })
+    this.staticReload = run
+  }
+
+  private async reloadStaticPreservingScroll(resources: ProjectResources, generation: number) {
+    const wc = this.preview.webContents
+    if (wc.isDestroyed() || !resources.stillCurrent(generation)) return
+    const scroll = await wc
+      .executeJavaScriptInIsolatedWorld(1001, [{ code: '[window.scrollX, window.scrollY]' }])
+      .catch(() => null)
+    if (
+      wc.isDestroyed() ||
+      !resources.stillCurrent(generation) ||
+      !this.state.project?.staticSite ||
+      !this.appPageShown()
+    ) {
+      return
+    }
+    const loaded = new Promise<boolean>((resolve) => {
+      const done = (ok: boolean) => {
+        clearTimeout(timer)
+        wc.removeListener('did-finish-load', onFinish)
+        wc.removeListener('did-fail-load', onFail)
+        wc.removeListener('destroyed', onFail)
+        resolve(ok)
+      }
+      const onFinish = () => done(true)
+      const onFail = () => done(false)
+      const timer = setTimeout(() => done(false), 5000)
+      wc.once('did-finish-load', onFinish)
+      wc.once('did-fail-load', onFail)
+      wc.once('destroyed', onFail)
+    })
+    wc.reloadIgnoringCache()
+    const ok = await loaded
+    if (
+      !ok ||
+      wc.isDestroyed() ||
+      !resources.stillCurrent(generation) ||
+      !this.appPageShown() ||
+      !Array.isArray(scroll)
+    ) {
+      return
+    }
+    const [x, y] = scroll
+    if (
+      typeof x === 'number' &&
+      typeof y === 'number' &&
+      Number.isFinite(x) &&
+      Number.isFinite(y)
+    ) {
+      if (x > 0 || y > 0) {
+        await wc
+          .executeJavaScriptInIsolatedWorld(1001, [
+            { code: `window.scrollTo(${Math.round(x)}, ${Math.round(y)})` },
+          ])
+          .catch(() => undefined)
+      }
+    }
+  }
+
   /** The app's start files changed: restart it, once any turn in progress is over. */
   private onStartFilesChanged() {
     if (this.resources.chat?.turnRunning) {
@@ -5742,8 +5848,9 @@ export class ProjectTab implements ChatPanelOwner {
     const resources = this.resources
     const generation = resources.generation
     const { project, devServer, setup } = this.state
-    if (!project?.devCommand || this.resources.chat?.turnRunning) {
-      if (project?.devCommand) this.restartAfterTurn = true
+    const runnable = !!(project?.devCommand || project?.staticSite)
+    if (!runnable || this.resources.chat?.turnRunning) {
+      if (runnable) this.restartAfterTurn = true
       return
     }
     // Busy starting or installing: look again once that's done.
@@ -5841,6 +5948,8 @@ export class ProjectTab implements ChatPanelOwner {
     // This reads the project as it is now: a restart waiting on the turn's end would only
     // ask about the same change again.
     this.restartAfterTurn = false
+    this.staticReload = null
+    this.staticReloadQueued = false
     devServer.clearExit()
     await devServer.stopAndWait()
     const { project, apps, choosing } = await resolveProject(root, getPrefs().apps[root] ?? null)
@@ -5866,7 +5975,7 @@ export class ProjectTab implements ChatPanelOwner {
     this.showSavedTarget()
     // The page's error was about the old server; the canvas follows the new one.
     if (this.state.preview.error) this.patchPreview({ error: null })
-    if (project.devCommand || choosing) this.stopWatchingForApp()
+    if (project.devCommand || project.staticSite || choosing) this.stopWatchingForApp()
     else if (!this.appWatcher) this.watchForApp(root)
     await this.setUpAndStart()
   }
@@ -6284,6 +6393,13 @@ export class ProjectTab implements ChatPanelOwner {
     const tools = this.resources.previewTools
     if (!tools || chat !== this.resources.chat) return
     if (this.showsPhone) return this.captureAfterOnPhone(chat, turnId, shown)
+    // Wait for any in-flight static-site reload (and scroll restore) so the after image
+    // shows the updated page rather than the pre-reload one.
+    while (this.staticReload) {
+      const pending = this.staticReload
+      await pending
+      if (chat !== this.resources.chat) return
+    }
     // An area of the phone's screen is nowhere on the page.
     if (!this.state.preview.visible || shown.phone) return
     const board = this.resources.board
@@ -7162,7 +7278,7 @@ export class ProjectTab implements ChatPanelOwner {
         ? { label: 'Restart Dev Server', click: () => this.restartDevServer() }
         : {
             label: 'Start Dev Server',
-            enabled: !!this.state.project?.devCommand,
+            enabled: !!(this.state.project?.devCommand || this.state.project?.staticSite),
             click: () => this.startDevServer(),
           },
       { label: 'Stop Dev Server', enabled: running, click: () => this.stopDevServer() },

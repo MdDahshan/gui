@@ -481,7 +481,7 @@ function CanvasMessage({ state }: { state: WindowState }) {
     )
   }
 
-  if (!project.devCommand && !preview.url) {
+  if (!project.devCommand && !project.staticSite && !preview.url) {
     // A `start` that serves a production build (`next start`) needs a build, and doesn't
     // update as the agent edits: Gui passed it over, and says so.
     const production = project.productionScript
@@ -875,7 +875,7 @@ function SetupLines({
               bleed="end"
               onClick={() => onEditing(true)}
             >
-              {start.devCommand ? 'Change' : 'Set'}
+              {start.devCommand || start.staticSite ? 'Change' : 'Set'}
             </Button>
           }
         >
@@ -887,6 +887,8 @@ function SetupLines({
             >
               {start.devCommand}
             </span>
+          ) : start.staticSite ? (
+            <span className="min-w-0 truncate text-fg">Built-in static server</span>
           ) : (
             <span className="min-w-0 truncate text-subtle">None found</span>
           )}

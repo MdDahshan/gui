@@ -1456,7 +1456,7 @@ function AddressBar({ state }: { state: WindowState }) {
   const value = draft ?? url ?? ''
   const { status, label } = serverStatus(state)
   // Like the canvas: without a dev script (or an app picked), the address is the way in.
-  const noCommand = !project?.devCommand && !setup?.apps
+  const noCommand = !project?.devCommand && !project?.staticSite && !setup?.apps
   const placeholder = state.remote
     ? state.remote.origin
     : devServer.status === 'idle' && noCommand
@@ -1467,7 +1467,7 @@ function AddressBar({ state }: { state: WindowState }) {
   // how to restart, stop, or inspect logs.
   const serverActions = running
     ? 'Restart, stop, logs'
-    : project?.devCommand
+    : project?.devCommand || project?.staticSite
       ? 'Start, logs'
       : 'Show logs'
   const tooltip = state.remote

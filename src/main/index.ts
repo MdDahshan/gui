@@ -2068,7 +2068,7 @@ function syncedItemStates(): Record<string, SyncedItem> {
     [RESTART_SERVER_ITEM]: { visible: serverRunning, enabled: serverRunning },
     [START_SERVER_ITEM]: {
       visible: !serverRunning,
-      enabled: localProject && !!tab?.state.project?.devCommand,
+      enabled: localProject && !!(tab?.state.project?.devCommand || tab?.state.project?.staticSite),
     },
     [STOP_SERVER_ITEM]: { enabled: serverRunning },
     [FOCUS_MODE_ITEM]: { checked: menuWindow()?.focusMode ?? false },

@@ -116,6 +116,7 @@ export async function resolveProject(
       appDir: custom.dir,
       custom,
       expo: startsExpo(custom.command) ? { port: null, portArg: null } : null,
+      staticSite: false,
     },
     apps: detected.apps,
     // The command says what to run: there's nothing to choose.

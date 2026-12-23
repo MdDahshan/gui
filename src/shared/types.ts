@@ -177,6 +177,11 @@ export interface ProjectInfo {
   productionScript: string | null
   /** An Expo app, which a phone shows in Expo Go: how its server is started. Null for any other. */
   expo: ExpoStart | null
+  /**
+   * A plain HTML folder (`index.html` at the root and no dev script): Gui serves it directly
+   * with its built-in static server, without needing Node.js or a package.json.
+   */
+  staticSite?: boolean
 }
 
 export interface ExpoStart {

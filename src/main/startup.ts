@@ -95,7 +95,7 @@ export function startupFailure({ project, setup, devServer, preview }: StartupSt
   if (!project.devCommand && project.productionScript) {
     return `Gui found no dev script to start the app. package.json's "${oneLine(project.productionScript)}" script serves a production build, so Gui doesn't run it; add a "dev" script that starts the dev server.`
   }
-  if (!project.devCommand) {
+  if (!project.devCommand && !project.staticSite) {
     return 'Gui found no script to start the app (no dev, develop, start or serve script in package.json).'
   }
   return null
@@ -123,6 +123,8 @@ export function describeServer(state: StartupState) {
         ? `runs: ${oneLine(project.devScript)}`
         : 'from package.json'
     lines.push(`Start command: ${oneLine(project.devCommand)} (${where})`)
+  } else if (project.staticSite) {
+    lines.push('Start command: built-in static server (serving index.html)')
   } else {
     lines.push('Start command: none found')
   }

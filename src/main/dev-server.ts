@@ -21,6 +21,7 @@ import { endProcessGroups } from './process-groups'
 import { getShellEnv, loginShellPath } from './shell-env'
 import { validateStartCommandUrl } from './start-commands'
 import { isRunnerLine, looksLikeError } from './startup'
+import { StaticServer } from './static-server'
 
 const PROBE_TIMEOUT_MS = 120_000
 /** A port that isn't a web page yet is asked again after this long. */
@@ -64,6 +65,8 @@ export interface DevServerEvents {
   change: [state: DevServerState]
   /** One complete line of output, escape codes stripped */
   line: [line: string]
+  /** A visible file in a static HTML project changed; the preview can reload. */
+  staticChange: []
 }
 
 /**
@@ -84,6 +87,10 @@ export class DevServer extends EventEmitter<DevServerEvents> {
   /** This run's first line that reads like an error, and its last that isn't the runner's */
   private cause = { first: '', last: '' }
   private proc: IPty | null = null
+  /** Built-in loopback server for plain HTML folders without a package.json dev script. */
+  private staticServer: StaticServer | null = null
+  /** Settles once an in-flight `startStatic` has either attached or closed its server. */
+  private staticPending: Promise<void> | null = null
   /** Settles when `proc` has exited and its exit has been handled. */
   private exited: Promise<void> = Promise.resolve()
   private disposed = false
@@ -157,7 +164,7 @@ export class DevServer extends EventEmitter<DevServerEvents> {
    */
   async start(command: string, url: string | null = null, expo: ExpoStart | null = null) {
     // A restart or app switch can still be waiting on the old server when its tab closes.
-    if (this.proc || this.disposed) return
+    if (this.proc || this.staticServer || this.staticPending || this.disposed) return
     if (url && !expo) {
       const checked = validateStartCommandUrl(url)
       if ('error' in checked) {
@@ -252,6 +259,65 @@ export class DevServer extends EventEmitter<DevServerEvents> {
   }
 
   /**
+   * Serves a plain static HTML project (`index.html` at the root, no dev script) directly
+   * from Gui's built-in loopback HTTP server, and emits `staticChange` on file edits.
+   */
+  async startStatic(root = this.cwd) {
+    if (this.proc || this.staticServer || this.staticPending || this.disposed) return
+    const run = ++this.run
+    this.fixedUrl = null
+    this.pendingLastLine = null
+    this.stopping = false
+    this.partial = ''
+    this.printed = []
+    this.cause = { first: '', last: '' }
+    this.lastOutput = Date.now()
+    this.update({
+      status: 'starting',
+      command: 'Built-in static server',
+      url: null,
+      exitCode: null,
+      lastLine: '',
+      errorLine: '',
+      slow: false,
+      cameUp: false,
+    })
+    const pending = (async () => {
+      let server: StaticServer
+      try {
+        server = await StaticServer.start(root, {
+          onChange: () => {
+            if (run === this.run && !this.disposed) this.emit('staticChange')
+          },
+        })
+      } catch (error) {
+        if (run !== this.run || this.disposed) return
+        const message = error instanceof Error ? error.message : String(error)
+        this.write(`${ESC}[31mCouldn’t start the static server: ${message}${ESC}[0m\r\n`)
+        this.update({
+          status: 'exited',
+          exitCode: null,
+          lastLine: `Couldn’t start: ${message}`,
+          errorLine: message,
+        })
+        return
+      }
+      if (run !== this.run || this.disposed) {
+        await server.close().catch(() => undefined)
+        return
+      }
+      this.staticServer = server
+      const message = `Serving static files at ${server.url}`
+      this.write(`\r\n${ESC}[2m${message}${ESC}[0m\r\n`)
+      this.update({ status: 'running', url: server.url, lastLine: message })
+    })().finally(() => {
+      if (this.staticPending === pending) this.staticPending = null
+    })
+    this.staticPending = pending
+    await pending
+  }
+
+  /**
    * Runs a one-off command (e.g. `bun install`) in `cwd` while the dev server is stopped,
    * streaming into the same log. Resolves with its exit code; 'timeout' when it ran past
    * `timeoutMs` and was stopped; null if it couldn't start, was stopped, or was superseded.
@@ -261,7 +327,7 @@ export class DevServer extends EventEmitter<DevServerEvents> {
     cwd: string,
     timeoutMs: number | null = null,
   ): Promise<number | 'timeout' | null> {
-    if (this.proc || this.disposed) return null
+    if (this.proc || this.staticServer || this.staticPending || this.disposed) return null
     const run = ++this.run
     const env = await getShellEnv()
     if (run !== this.run) return null
@@ -300,7 +366,7 @@ export class DevServer extends EventEmitter<DevServerEvents> {
 
   /** The server can't start (`message` says why): stopped, with the reason as its last line. */
   fail(message: string) {
-    if (this.proc || this.disposed) return
+    if (this.proc || this.staticServer || this.staticPending || this.disposed) return
     this.run++
     this.write(`${ESC}[31m${message}${ESC}[0m\r\n`)
     this.pendingLastLine = null
@@ -315,7 +381,14 @@ export class DevServer extends EventEmitter<DevServerEvents> {
 
   /** Restarting: an exit (a crash) is over, though nothing is running yet. */
   clearExit() {
-    if (this.proc || this.disposed || this.state.status !== 'exited') return
+    if (
+      this.proc ||
+      this.staticServer ||
+      this.staticPending ||
+      this.disposed ||
+      this.state.status !== 'exited'
+    )
+      return
     this.update({ status: 'idle', url: null, exitCode: null })
   }
 
@@ -333,6 +406,30 @@ export class DevServer extends EventEmitter<DevServerEvents> {
    * SIGTERM first while the server it started lingers, so this follows every group, not it.
    */
   stop(): Promise<void> {
+    if (this.staticPending) {
+      const pending = this.staticPending
+      this.run++
+      this.stopping = true
+      return pending.then(async () => {
+        const server = this.staticServer
+        this.staticServer = null
+        if (server) await server.close().catch(() => undefined)
+        if (this.disposed) return
+        this.write(STOPPED)
+        this.update({ status: 'idle', url: null, exitCode: null })
+      })
+    }
+    if (this.staticServer) {
+      const server = this.staticServer
+      this.staticServer = null
+      this.run++
+      this.stopping = true
+      return server.close().then(() => {
+        if (this.disposed) return
+        this.write(STOPPED)
+        this.update({ status: 'idle', url: null, exitCode: null })
+      })
+    }
     const proc = this.proc
     if (!proc) return Promise.resolve()
     this.stopping = true
@@ -341,6 +438,10 @@ export class DevServer extends EventEmitter<DevServerEvents> {
 
   /** Stops whatever is running and resolves once it and everything it started have exited. */
   async stopAndWait() {
+    if (this.staticServer || this.staticPending) {
+      await this.stop()
+      return
+    }
     if (!this.proc) return
     const exited = this.exited
     await Promise.all([this.stop(), exited])
@@ -368,7 +469,15 @@ export class DevServer extends EventEmitter<DevServerEvents> {
     this.output.dispose()
     if (this.lastLineTimer) clearTimeout(this.lastLineTimer)
     if (this.slowTimer) clearTimeout(this.slowTimer)
-    this.ended = endProcessGroups(this.proc ? [this.proc] : [], 'SIGKILL', 0)
+    const staticServer = this.staticServer
+    const staticPending = this.staticPending
+    this.staticServer = null
+    this.staticPending = null
+    this.ended = Promise.all([
+      endProcessGroups(this.proc ? [this.proc] : [], 'SIGKILL', 0),
+      staticServer ? staticServer.close().catch(() => undefined) : Promise.resolve(),
+      staticPending ? staticPending.catch(() => undefined) : Promise.resolve(),
+    ]).then(() => undefined)
     this.proc = null
     this.removeAllListeners()
     return this.ended

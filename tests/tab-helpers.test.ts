@@ -4,9 +4,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
   isAllowedPreviewFrameUrl,
+  needsNode,
   resolveBoardFrameFile,
   resolveEditableSource,
 } from '../src/main/tab-helpers'
+import type { ProjectInfo } from '../src/shared/types'
 import { CAN_SYMLINK_FILES, linkDir } from './symlinks'
 
 const dirs: string[] = []
@@ -129,5 +131,27 @@ describe('isAllowedPreviewFrameUrl', () => {
     expect(isAllowedPreviewFrameUrl('http://localhost:8080/other', loopbackRemote)).toBe(false)
     expect(isAllowedPreviewFrameUrl('http://127.0.0.1:29417/mcp', loopbackRemote)).toBe(false)
     expect(isAllowedPreviewFrameUrl('http://127.0.0.1:3000/embed', loopbackRemote)).toBe(false)
+  })
+})
+
+describe('needsNode', () => {
+  const base: ProjectInfo = {
+    root: '/p',
+    name: 'p',
+    packageManager: 'npm',
+    devCommand: null,
+    devScript: null,
+    appDir: null,
+    custom: null,
+    productionScript: null,
+    expo: null,
+  }
+
+  test('does not require Node.js for a plain static HTML project with no installs', () => {
+    expect(needsNode({ ...base, staticSite: true }, [])).toBe(false)
+  })
+
+  test('still requires Node.js for an empty npm project', () => {
+    expect(needsNode(base, [])).toBe(true)
   })
 })

@@ -126,7 +126,8 @@ export function Drawer({ state }: { state: WindowState }) {
   const outside = stoppedOutside(state)
   const serverRunning =
     !state.remote && (state.devServer.status === 'running' || state.devServer.status === 'starting')
-  const serverStartable = !state.remote && !serverRunning && !failed && !!project.devCommand
+  const serverStartable =
+    !state.remote && !serverRunning && !failed && !!(project.devCommand || project.staticSite)
   const exited = terminals.find((terminal) => terminal.id === shown)?.exited ?? false
 
   const tabs: TabEntry[] = [

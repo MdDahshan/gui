@@ -70,6 +70,7 @@ Press ⌘O or click **Open project…** to choose a folder. Gui detects your pac
 Nothing runs until you approve it. The first time you open a project, Gui shows a trust card with **What runs** listing the exact scripts. Clicking **Start dev server** (or **Install and start**) approves running the project and letting your agent edit files in it. The card comes back whenever a start script changes, including when an agent edits it, and agent-requested restarts ask for your confirmation.
 
 - For a fresh clone, Gui offers to install missing dependencies and create `.env.local` from `.env.example`.
+- Plain HTML folders (`index.html` at the root with no `package.json` dev script) are served by Gui's built-in static server and reload automatically as files change, without needing Node.js.
 - In a monorepo, Gui asks which app to preview (or selects it automatically if you open an app subfolder like `shape/website`).
 - Click **New project…** (⇧⌘N) to start from Website, Dashboard, Mobile app (Expo on macOS), or Blank.
 - If your dev server restarts while the page is loading, Gui waits and loads the page once your app answers.
