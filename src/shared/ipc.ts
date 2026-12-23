@@ -883,7 +883,7 @@ export interface GuiApi {
   /** Auto mode on or off (see `ChatMeta.autoApprove`) */
   setAutoApprove(on: boolean): void
   /**
-   * The user's pick for one of `ChatMeta.models` (its `model` or `effort` setting, by id).
+   * The user's pick for one of `ChatMeta.models` (its `model`, `effort` or `fast` setting, by id).
    * Ignored unless `value` is one of that setting's current options.
    */
   setAgentSetting(settingId: string, value: string): void
