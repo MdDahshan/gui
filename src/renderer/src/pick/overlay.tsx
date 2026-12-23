@@ -1,4 +1,5 @@
 import { type PointerEvent as ReactPointerEvent, useEffect, useRef, useState } from 'react'
+import type { SketchStroke } from '../../../shared/sketch'
 import {
   type GuideOverlay,
   noteFieldMode,
@@ -9,12 +10,14 @@ import {
 import type { PickVoice } from '../../../shared/voice'
 import { gui } from '../lib/api'
 import { cn } from '../lib/cn'
+import { motionMs, usePresence } from '../lib/motion'
 import { Kbd } from '../lib/ui'
 import {
   AreaLabel,
   DRAG_THRESHOLD,
   DraggedArea,
   isArea,
+  isDrawable,
   Outline,
   PickedOutline,
   place,
@@ -23,6 +26,7 @@ import {
 } from './area'
 import { measureSpacing, type SpacingMeasurement, sameBox } from './measure'
 import { fieldHasWords, PickNoteField, voiceFieldView } from './note-field'
+import { RegionSketch, RegionSketchEditor } from './sketch'
 
 const within = (at: Point, rect: Rect) =>
   at.x >= rect.x && at.y >= rect.y && at.x <= rect.x + rect.width && at.y <= rect.y + rect.height
@@ -52,12 +56,21 @@ export function PickOverlay() {
   const [state, setState] = useState<PickOverlayState>(IDLE)
   const [drag, setDrag] = useState<{ start: Point; end: Point } | null>(null)
   const [editingId, setEditingId] = useState<string | null>(null)
+  const [drawingId, setDrawingId] = useState<string | null>(null)
+  /**
+   * What's been drawn here, by pick. Drawing happens nowhere else, so this wins over the copy in
+   * main's state, which may still be on its way back from an earlier stroke.
+   */
+  const [sketches, setSketches] = useState<ReadonlyMap<string, SketchStroke[]>>(new Map())
   const [draft, setDraft] = useState('')
   const [altHeld, setAltHeld] = useState(false)
   const editingRef = useRef<{ id: string | null; draft: string }>({ id: null, draft: '' })
   editingRef.current = { id: editingId, draft }
+  const drawingRef = useRef<string | null>(null)
+  drawingRef.current = drawingId
   const seenPromptSeq = useRef(0)
   const sentNoteEditing = useRef(false)
+  const sentDrawing = useRef(false)
   /** A comment on its way into the chat: Return again doesn't send it twice */
   const sendingComment = useRef(false)
   /** Voice mode's comment, said into a pick's field (main/voice.ts) */
@@ -159,6 +172,7 @@ export function PickOverlay() {
       press.current = null
       setDrag(null)
       setEditingId(null)
+      setDrawingId(null)
       setAltHeld(false)
     }
   }, [state.mode, state.run])
@@ -191,12 +205,21 @@ export function PickOverlay() {
     setDraft(target.note ?? '')
   }, [state.mode, state.notePrompt, state.picked])
 
-  // Close the popover if the pick it's attached to was removed externally (e.g. Clear button).
+  // Close the popover or draw mode if the pick it's attached to was removed externally.
   useEffect(() => {
     if (editingId && !state.picked.some((each) => each.id === editingId)) {
       setEditingId(null)
     }
-  }, [editingId, state.picked])
+    if (
+      drawingId &&
+      !state.picked.some((each) => each.id === drawingId && each.kind === 'region')
+    ) {
+      setDrawingId(null)
+    }
+    // A pick that's gone may come back with its marker, and then main has its drawing.
+    const gone = [...sketches.keys()].filter((id) => !state.picked.some((each) => each.id === id))
+    if (gone.length > 0) setSketches(new Map([...sketches].filter(([id]) => !gone.includes(id))))
+  }, [editingId, drawingId, sketches, state.picked])
 
   // Keep main aware of whether the note popover is open (focus + Escape ownership).
   useEffect(() => {
@@ -205,6 +228,14 @@ export function PickOverlay() {
     sentNoteEditing.current = editing
     gui.setPickNoteEditing(editing)
   }, [state.mode, editingId])
+
+  // Keep main aware of whether freehand drawing on a selected area is active (focus + Escape).
+  useEffect(() => {
+    const drawing = state.mode === 'pick' && drawingId !== null
+    if (drawing === sentDrawing.current) return
+    sentDrawing.current = drawing
+    gui.setPickDrawing(drawing)
+  }, [state.mode, drawingId])
 
   // What's typed and not saved yet goes to main for the toolbar's Send, apart from the saved
   // note: Esc still leaves that as it was.
@@ -227,11 +258,24 @@ export function PickOverlay() {
     }
     const target = state.picked.find((each) => each.id === id)
     if (!target) return
+    setDrawingId(null)
     heldLocallyRef.current = null
     clicked.current = null
     hover(null)
     setEditingId(id)
     setDraft(target.note ?? '')
+  }
+
+  const toggleDraw = (id: string) => {
+    if (id === 'pending') return
+    if (drawingRef.current === id) {
+      setDrawingId(null)
+      return
+    }
+    if (editingRef.current.id !== null) dismissNote(true)
+    clicked.current = null
+    hover(null)
+    setDrawingId(id)
   }
 
   const saveNote = (id: string, value: string) => {
@@ -328,6 +372,10 @@ export function PickOverlay() {
       return
     }
     if (event.button !== 0) return
+    if (drawingRef.current !== null) {
+      setDrawingId(null)
+      return
+    }
     const start = pointAt(event)
     const second = secondClick(start)
     const open = editingRef.current.id
@@ -376,7 +424,7 @@ export function PickOverlay() {
       gui.panPreview({ phase: 'move', dx, dy })
       return
     }
-    if (fieldKeeps) return
+    if (fieldKeeps || drawingRef.current !== null) return
     if (event.altKey !== altHeld) setAltHeld(event.altKey)
     const at = pointAt(event)
     const pressed = press.current
@@ -428,6 +476,10 @@ export function PickOverlay() {
       }
       if (event.key !== 'Escape') return
       event.preventDefault()
+      if (drawingRef.current !== null) {
+        setDrawingId(null)
+        return
+      }
       if (editingRef.current.id !== null) {
         dismissNote(false)
         return
@@ -454,6 +506,18 @@ export function PickOverlay() {
     }
   }, [state.mode])
 
+  const drawingPick =
+    drawingId !== null
+      ? (state.picked.find((each) => each.id === drawingId && each.kind === 'region') ?? null)
+      : null
+  // The pick last drawn on: its toolbar shows until it has closed.
+  const [lastDrawing, setLastDrawing] = useState(drawingPick)
+  if (drawingPick && drawingPick !== lastDrawing) setLastDrawing(drawingPick)
+  const toolsShown = usePresence(drawingPick !== null, motionMs('--motion-exit'))
+  const drawnOn = drawingPick ?? (toolsShown ? lastDrawing : null)
+  const sketchOf = (picked: PickOverlayState['picked'][number]) =>
+    sketches.get(picked.id) ?? picked.sketch ?? []
+
   // Render strictly by explicit overlay mode so idle or pre-guide frames never fall through to
   // Design Mode's crosshair.
   if (state.mode === 'idle') return null
@@ -467,7 +531,7 @@ export function PickOverlay() {
   // What's under the pointer, outlined under what's picked, so a badge there stays whole.
   // With a field open it still shows what a click would pick next, unless the field keeps the
   // page; under an empty field too, which the pointer goes through.
-  const hovered = area || fieldKeeps ? null : (state.hover ?? null)
+  const hovered = area || fieldKeeps || drawingPick ? null : (state.hover ?? null)
   // Something picked has its badge here and its marker in the message box. The label is for
   // what a click would pick; over what's picked it would only cover the badge.
   const hoveringPicked =
@@ -478,7 +542,7 @@ export function PickOverlay() {
       : undefined
   const measureTarget = pickedRef?.rect ?? state.hover?.parentRect ?? null
   const spacing =
-    altHeld && state.hover && measureTarget && !area && !fieldKeeps
+    altHeld && state.hover && measureTarget && !area && !fieldKeeps && !drawingPick
       ? measureSpacing(state.hover.rect, measureTarget, state.scale)
       : null
   const showTargetOutline = spacing !== null && !pickedRef
@@ -544,10 +608,37 @@ export function PickOverlay() {
           rect={picked.rect}
           number={picked.number}
           note={picked.note}
+          drawn={sketchOf(picked).length > 0}
           editing={picked.id === editingId}
+          drawing={picked.id === drawingId}
           onEditNote={picked.id === 'pending' ? undefined : () => openNote(picked.id)}
+          onDraw={
+            picked.kind === 'region' &&
+            picked.id !== 'pending' &&
+            (isDrawable(picked.rect) || sketchOf(picked).length > 0)
+              ? () => toggleDraw(picked.id)
+              : undefined
+          }
         />
       ))}
+      {state.picked.map((picked) => (
+        <RegionSketch key={picked.id} rect={picked.rect} strokes={sketchOf(picked)} />
+      ))}
+      {drawnOn && (
+        <RegionSketchEditor
+          key={drawnOn.id}
+          open={drawingPick !== null}
+          number={drawnOn.number}
+          rect={drawnOn.rect}
+          room={view}
+          strokes={sketchOf(drawnOn)}
+          onChange={(strokes) => {
+            setSketches((now) => new Map(now).set(drawnOn.id, strokes))
+            gui.setPickSketch(drawnOn.id, strokes)
+          }}
+          onDone={() => setDrawingId(null)}
+        />
+      )}
       {hovered && !hoveringPicked && (
         <AreaLabel rect={hovered.rect} room={view}>
           {hovered.name && <span className="shrink-0 font-medium">{hovered.name}</span>}

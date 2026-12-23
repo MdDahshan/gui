@@ -23,6 +23,7 @@ import { invokedCommand, parseCommands, sendsContext, takesContext } from '../sh
 import { editDiffs } from '../shared/edit-diff'
 import { pickRef, wordlessPrompt } from '../shared/image-refs'
 import { replyText } from '../shared/reply-text'
+import { type SketchStroke, sameSketch } from '../shared/sketch'
 import {
   type AgentCommand,
   type AgentId,
@@ -165,6 +166,8 @@ export interface ChatOptions {
   toolAccess: (onReach: () => void) => McpSessionAccess | null
   /** The preview's viewport as the user sees it now, which each prompt names; null on a canvas's board */
   viewport: () => PromptViewport | null
+  /** What `picked` looked like before the user drew on it, for the turn's before image */
+  undrawnShot?: (picked: Picked) => string | null
   /** The user's guides over the preview while the rulers show them, which each prompt names */
   guides?: () => PromptGuides | null
   /** The canvas this chat is on, as each prompt describes it; absent in a project */
@@ -747,6 +750,21 @@ export class ChatController extends EventEmitter<ChatEvents> {
         return rest
       }
       return { ...picked, note: normalized }
+    })
+    if (changed) this.patchMeta({ selection })
+  }
+
+  setPickSketch(id: string, sketch: SketchStroke[] | undefined, screenshot: string | null) {
+    let changed = false
+    const selection = this.meta.selection.map((picked) => {
+      if (picked.id !== id || picked.kind !== 'region') return picked
+      if (sameSketch(picked.sketch, sketch) && picked.screenshot === screenshot) return picked
+      changed = true
+      if (sketch === undefined) {
+        const { sketch: _removed, ...rest } = picked
+        return { ...rest, screenshot }
+      }
+      return { ...picked, sketch, screenshot }
     })
     if (changed) this.patchMeta({ selection })
   }
@@ -1733,7 +1751,10 @@ export class ChatController extends EventEmitter<ChatEvents> {
         // pick's crop predates the turns that ran before it, so it can't stand for "before".
         preview:
           shown?.screenshot && !queued
-            ? { before: thumbnail(shown.screenshot), after: null }
+            ? {
+                before: thumbnail(this.options.undrawnShot?.(shown) ?? shown.screenshot),
+                after: null,
+              }
             : null,
         items: [],
         status: 'running',
@@ -3175,9 +3196,15 @@ function lastRecorded(turns: TurnRecord[]): Baseline | null {
   return null
 }
 
-/** Picks as turns and queued messages keep them: the crops went to the agent. */
+/** Picks as turns and queued messages keep them: the crops and sketches went to the agent. */
 function withoutScreenshots(selection: Picked[]): Picked[] {
-  return selection.map((picked) => ({ ...picked, screenshot: null }))
+  return selection.map((picked) => {
+    if (picked.kind === 'region') {
+      const { sketch: _sketch, ...rest } = picked
+      return { ...rest, screenshot: null }
+    }
+    return { ...picked, screenshot: null }
+  })
 }
 
 const sameJson = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)

@@ -65,6 +65,7 @@ import { REVEAL_IN_FILES, THIS_COMPUTER, YOUR_COMPUTER } from '../shared/platfor
 import { PreviewText } from '../shared/preview-text'
 import type { PreviewPan, PreviewWheel } from '../shared/preview-view'
 import { SHORTCUTS } from '../shared/shortcuts'
+import { normalizeSketch, sameSketch } from '../shared/sketch'
 import type { GuiSound } from '../shared/sounds'
 import { replyRunning } from '../shared/stop-question'
 import type { TooltipRequest } from '../shared/tooltip'
@@ -194,6 +195,7 @@ import { addRecent, loadRecent, recentSoFar, withChats } from './recent'
 import { type CursorFrame, CursorTrack } from './recording-cursor'
 import { RecordingTrace } from './recording-trace'
 import { Recordings } from './recordings'
+import { type CleanRegionShot, compositeCachedShot, decodeCleanRegionShot } from './region-sketch'
 import { isAllowedAppUrl } from './remote-url'
 import { guardAppContents, loadRenderer, PRELOAD, PREVIEW_PRELOAD } from './renderer'
 import {
@@ -725,6 +727,8 @@ export class ProjectTab implements ChatPanelOwner {
   private pendingFeedback: { ids: Set<string>; expiresAt: number } | null = null
   /** Each picked element's node (by pick id), to outline it; an area has none. */
   private readonly pickedNodes = new Map<string, number>()
+  /** Decoded unannotated base screenshot per sketched region, so undoing avoids re-decoding PNG. */
+  private readonly cleanRegionShots = new Map<string, CleanRegionShot | string>()
   /** Picked on the phone since selecting started, and whether one is being read */
   private readonly phonePicked = new Set<string>()
   private phonePickBusy = false
@@ -1279,7 +1283,11 @@ export class ProjectTab implements ChatPanelOwner {
       if (input.type !== 'keyDown' || input.key !== 'Escape' || input.isAutoRepeat) return
       const board = this.resources.board
       if (!board?.openId || wc !== this.host.win.webContents || !this.host.isActive(this)) return
-      if (this.picker.noteEditing && this.picker.view.webContents.isFocused()) return
+      if (
+        (this.picker.noteEditing || this.picker.sketchDrawing) &&
+        this.picker.view.webContents.isFocused()
+      )
+        return
       if (this.state.preview.selecting) {
         // The comment being said goes first; Esc again ends Design mode, and Voice mode.
         if (!this.cancelVoice()) void this.setSelecting(false)
@@ -2434,6 +2442,7 @@ export class ProjectTab implements ChatPanelOwner {
       recordings,
       toolAccess: (onReach) => resources.mcp?.session(onReach) ?? null,
       viewport: () => this.promptViewport(),
+      undrawnShot: (picked) => this.undrawnShot(picked.id),
       guides: () => this.promptGuides(),
       board: board ? () => this.promptBoard() : undefined,
       startupReport: (tools) => startupReport(this.state, this.getLogs(), tools),
@@ -3025,6 +3034,7 @@ export class ProjectTab implements ChatPanelOwner {
     this.phonePicked.clear()
     this.shownSelection = []
     this.pickedNodes.clear()
+    this.cleanRegionShots.clear()
     this.droppedPicks.clear()
     this.remoteSelection = []
     this.activeNoteDraft = null
@@ -4023,7 +4033,11 @@ export class ProjectTab implements ChatPanelOwner {
       // Esc in text being edited in place puts it back; the page has it (src/preload/preview.ts).
       if (this.textEdit) return
       // Esc while editing an inline pick note closes only the note popover in pick.html.
-      if (this.picker.noteEditing && this.picker.view.webContents.isFocused()) return
+      if (
+        (this.picker.noteEditing || this.picker.sketchDrawing) &&
+        this.picker.view.webContents.isFocused()
+      )
+        return
       // Picking ends first; then focus mode. The page gets Esc once neither is on.
       if (this.state.preview.selecting) {
         event.preventDefault()
@@ -4329,6 +4343,66 @@ export class ProjectTab implements ChatPanelOwner {
   setPickNoteDraft(draft: { id: string; text: string } | null) {
     this.activeNoteDraft = draft
     if (draft && this.voicePick !== null && draft.id !== this.voicePick) this.voiceFieldGone()
+  }
+
+  /**
+   * Attaches or clears freehand sketch strokes on a selected area, recompositing its screenshot
+   * from the original clean capture so undoing stays lossless.
+   */
+  setPickSketch(id: string, rawStrokes: unknown) {
+    const strokes = normalizeSketch(rawStrokes)
+    const updateRegion = (picked: Picked): { next: Picked; changed: boolean } => {
+      if (picked.id !== id || !isRegion(picked)) return { next: picked, changed: false }
+      if (sameSketch(picked.sketch, strokes)) return { next: picked, changed: false }
+      const cached = this.cleanRegionShots.get(id)
+      const baseDataUrl = this.undrawnShot(id) ?? picked.screenshot
+      if (!strokes) {
+        this.cleanRegionShots.delete(id)
+        const { sketch: _removed, ...rest } = picked
+        return { next: { ...rest, screenshot: baseDataUrl }, changed: true }
+      }
+      let shot = typeof cached === 'object' && cached ? cached : null
+      if (!shot && baseDataUrl) {
+        shot = decodeCleanRegionShot(baseDataUrl)
+        this.cleanRegionShots.set(id, shot ?? baseDataUrl)
+      }
+      const screenshot = shot ? compositeCachedShot(shot, strokes) : baseDataUrl
+      return { next: { ...picked, sketch: strokes, screenshot }, changed: true }
+    }
+    if (this.state.remote) {
+      let changed = false
+      const next = this.remoteSelection.map((picked) => {
+        const res = updateRegion(picked)
+        if (res.changed) changed = true
+        return res.next
+      })
+      if (changed) {
+        this.remoteSelection = next
+        this.syncRemoteSelection()
+      }
+      return
+    }
+    const chat = this.resources.chat
+    const target = chat?.meta.selection.find((picked) => picked.id === id)
+    if (!chat || !target || !isRegion(target)) return
+    const res = updateRegion(target)
+    if (!res.changed || !isRegion(res.next)) return
+    chat.setPickSketch(id, res.next.sketch, res.next.screenshot)
+    this.syncOutlined()
+  }
+
+  /** An area's screenshot without the user's drawing; null when nothing is drawn on it. */
+  private undrawnShot(id: string): string | null {
+    const shot = this.cleanRegionShots.get(id)
+    return typeof shot === 'string' ? shot : (shot?.dataUrl ?? null)
+  }
+
+  setPickDrawing(drawing: boolean) {
+    const ended = this.picker.sketchDrawing && !drawing
+    this.picker.setDrawing(drawing)
+    // The keyboard goes back to the message box, as after a pick; not from a note's field, or
+    // the page in Voice mode, which keep it.
+    if (ended && !this.picker.noteEditing && !this.state.preview.voice) this.panel.focusAfterPick()
   }
 
   /**
@@ -5337,6 +5411,9 @@ export class ProjectTab implements ChatPanelOwner {
     }
     this.shownSelection = selection
     for (const id of this.pickedNodes.keys()) if (!ids.has(id)) this.pickedNodes.delete(id)
+    for (const id of this.cleanRegionShots.keys()) {
+      if (!ids.has(id) && !this.droppedPicks.has(id)) this.cleanRegionShots.delete(id)
+    }
     if (this.hoveredPick && !ids.has(this.hoveredPick)) this.hoveredPick = null
     this.syncOutlined()
     this.syncHighlight()
@@ -5359,6 +5436,7 @@ export class ProjectTab implements ChatPanelOwner {
                 number,
                 area: picked.crop.area,
                 ...(note ? { note } : {}),
+                ...(picked.sketch?.length ? { sketch: picked.sketch } : {}),
               },
             ]
           : []
