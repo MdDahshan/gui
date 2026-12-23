@@ -717,12 +717,13 @@ async function showRecentBoardMenu(win: ProjectWindow, id: string, at?: { x: num
 }
 
 /**
- * For folders handed to Gui from outside (the `gui` command, the Dock, Open Recent): a
- * folder already open shows its tab instead of starting a second dev server.
+ * For folders handed to Gui from outside (the `gui` command, the Dock, Open Recent), and a
+ * worktree chosen in the toolbar: a folder already open shows its tab instead of starting a
+ * second dev server.
  */
-async function openOrShow(root: string) {
+async function openOrShow(root: string, target = focusedWindow()) {
   const canvas = await canvasAt(root)
-  if (canvas) return openCanvasAt(focusedWindow(), canvas)
+  if (canvas) return openCanvasAt(target, canvas)
   const member = await findWorkspaceRoot(root)
   const real = member?.root ?? (await canonical(root))
   const tab = allTabs().find((tab) => {
@@ -731,7 +732,7 @@ async function openOrShow(root: string) {
     return !member || appDir === member.appDir
   })
   const win = tab && allWindows().find((win) => win.tabs.includes(tab))
-  if (!tab || !win) return openSafely(focusedWindow(), root)
+  if (!tab || !win) return openSafely(target, root)
   win.showTab(tab)
   if (win.win.isMinimized()) win.win.restore()
   focusWindow(win.win, { steal: true })
@@ -1319,6 +1320,10 @@ function registerIpc() {
       isPoint(at) ? at : undefined,
     ),
   )
+  // The page says only where the menu goes: main lists the folders, and opens the one chosen.
+  onWindow(Send.showWorktreeMenu, (win, at) => {
+    if (isPoint(at)) void win.activeTab.showWorktreeMenu((root) => void openOrShow(root, win), at)
+  })
   on(Send.setAgent, (tab, agentId) => isAgentId(agentId) && tab.setAgent(agentId))
   registerBoardIpc(onWindow, {
     create: newBoard,

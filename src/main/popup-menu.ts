@@ -1321,6 +1321,9 @@ function menuOrigin(win: BrowserWindow, x?: number, y?: number): { x: number; y:
   })
 }
 
+/** A name as a menu item's label: in native menus a lone "&" marks a key and isn't drawn. */
+export const menuLabel = (name: string) => (IS_LINUX ? name : name.replaceAll('&', '&&'))
+
 /**
  * Shows a popup menu from `template`. On macOS and Windows this delegates directly to Electron's
  * native `Menu.buildFromTemplate(template).popup(...)`; on Linux it opens Gui's styled popup

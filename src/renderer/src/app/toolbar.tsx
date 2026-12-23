@@ -58,7 +58,16 @@ import {
   Tablet,
 } from '../lib/icons'
 import { StatusDot } from '../lib/status'
-import { Button, HIT_AREA, IconButton, OPEN, PRESS, SegmentedControl, Spinner } from '../lib/ui'
+import {
+  Button,
+  CONTROL,
+  HIT_AREA,
+  IconButton,
+  OPEN,
+  PRESS,
+  SegmentedControl,
+  Spinner,
+} from '../lib/ui'
 import { AppMenuButton, WindowControls } from '../lib/window-controls'
 import { barPadding, sidebarRoom, useSidebarBar, useSidebarSliding } from './layout-morph'
 import { RecordButton } from './record-button'
@@ -1067,7 +1076,9 @@ function BoardToolbar({
  * Opens the project menu (open, recent projects, switch app, reveal). It names the project,
  * unless the tab row does already, then its branch, quieter and read only (Git is the agent's
  * and the terminal's), so a switch doesn't go unnoticed: "gui · main". Short of room, the
- * branch goes, then the name; long ones end in "…", and the tooltip has them whole.
+ * branch goes, then the name; long ones end in "…", and the tooltip has them whole. In a
+ * repository with more than one worktree, the branch's name is a button of its own
+ * (WorktreeButton).
  */
 function ProjectMenuButton({
   state,
@@ -1087,13 +1098,14 @@ function ProjectMenuButton({
   const shown = { name: named, branch: branch !== null && branched }
   // The project and branch whole, for when the line is cut short or left out.
   const full = [name, branch].filter(Boolean).join(' · ')
-  return (
+  const worktrees = shown.branch && state.branch?.worktrees === true
+  const menu = (
     <Button
       variant="ghost"
       icon={state.remote ? Globe : Folder}
       trailingIcon={ChevronDown}
       aria-haspopup="menu"
-      aria-label={shown.name || shown.branch ? undefined : 'Project menu'}
+      aria-label={shown.name || (shown.branch && !worktrees) ? undefined : 'Project menu'}
       title={project ? full : 'Project menu'}
       className={cn(HIT_AREA, 'max-w-120')}
       onClick={(event) => {
@@ -1104,7 +1116,7 @@ function ProjectMenuButton({
       {(shown.name || shown.branch) && (
         // One line that ends in "…" once, where it runs out: the branch gives way before the
         // name, so the project always reads first.
-        <span className="min-w-0 truncate font-normal text-subtle">
+        <span className="block truncate font-normal text-subtle [anchor-name:--project-line]">
           {shown.name && (
             <>
               <span className="font-medium text-fg">{project?.name ?? 'Gui'}</span>
@@ -1112,19 +1124,54 @@ function ProjectMenuButton({
             </>
           )}
           {shown.branch && (
-            <>
+            // With a button of its own over it, the branch is that button's to say.
+            <span aria-hidden={worktrees || undefined}>
               {shown.name && (
                 <span aria-hidden="true" className="mx-1.5">
                   ·
                 </span>
               )}
               <span className="sr-only">{shown.name ? ', branch ' : 'Branch '}</span>
-              <span className="tabular-nums">{branch}</span>
-            </>
+              <span className="tabular-nums [anchor-name:--project-branch] group-has-[[data-worktrees]:hover]/project:text-fg">
+                {branch}
+              </span>
+            </span>
           )}
         </span>
       )}
     </Button>
+  )
+  return (
+    <div className="group/project relative flex">
+      {menu}
+      {worktrees && <WorktreeButton branch={branch} />}
+    </div>
+  )
+}
+
+/**
+ * Over the branch's name in the project button, so nothing in the bar moves or looks different
+ * until it's pointed at: opens the repository's worktrees, the current one checked, to go to
+ * another in a tab of its own. As wide as the name is drawn: a long one ends with its line.
+ */
+function WorktreeButton({ branch }: { branch: string | null }) {
+  return (
+    <button
+      type="button"
+      data-worktrees=""
+      aria-haspopup="menu"
+      aria-label={`Switch worktree: ${branch}`}
+      title={`Switch worktree: ${branch}`}
+      className={cn(
+        CONTROL,
+        'absolute inset-y-0 left-[calc(anchor(--project-branch_left)-4px)] right-[calc(max(anchor(--project-branch_right),anchor(--project-line_right))-4px)] hover:bg-hover',
+        'before:absolute before:inset-x-0 before:-inset-y-1 before:no-drag',
+      )}
+      onClick={(event) => {
+        const box = event.currentTarget.getBoundingClientRect()
+        gui.showWorktreeMenu({ x: box.left, y: box.bottom + MENU_GAP })
+      }}
+    />
   )
 }
 

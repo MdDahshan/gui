@@ -141,6 +141,7 @@ export const Send = {
   openAgentSettings: 'settings:open-agents',
   showChatMenu: 'menu:chat',
   showProjectMenu: 'menu:project',
+  showWorktreeMenu: 'menu:worktrees',
   setAgent: 'agent:set',
   checkAgents: 'agents:check',
   installNode: 'node:install',
@@ -497,6 +498,8 @@ export interface GuiApi {
    */
   showChatMenu(at: { x: number; y: number }): void
   showProjectMenu(at?: Point): void
+  /** The repository's worktrees, under the branch's name; main lists them and opens the chosen one */
+  showWorktreeMenu(at: Point): void
 
   /** A new canvas, opened in this tab if it's a start screen, otherwise in a new one */
   newBoard(): void

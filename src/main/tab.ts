@@ -3,6 +3,7 @@ import { type FSWatcher, watch } from 'node:fs'
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
 import { basename, dirname, join, posix } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
+import { isDeepStrictEqual } from 'node:util'
 import {
   app,
   ClipboardItem,
@@ -70,6 +71,7 @@ import type { TooltipRequest } from '../shared/tooltip'
 import {
   type AgentId,
   agentName,
+  type BranchStatus,
   type CanvasCommit,
   type ChatForm,
   type ChatGrab,
@@ -176,7 +178,7 @@ import { prefersReducedMotion } from './panel-flight'
 import type { ShownPhone } from './phone-tools'
 import { dedupeElementPick, FeedbackTracker, mergeSubmittedPicks } from './pick-selection'
 import { type NumberedOutline, type Outlined, Picker } from './picker'
-import { popupMenu } from './popup-menu'
+import { menuLabel, popupMenu } from './popup-menu'
 import { getPrefs, recordRecentModel, saveAgentSetting, savePreviewTarget, setPrefs } from './prefs'
 import { switchPreviewDevice } from './preview-device'
 import type { AgentPointer } from './preview-interactions'
@@ -282,6 +284,7 @@ import { isPublicWebsite, LOCAL_ADDRESS } from './web-session'
 import { Website, type WebsiteHooks } from './website'
 import { focusWindow, showWindow } from './window-presentation'
 import { lookupProjectSetting, mainWorktreeRoot } from './worktree'
+import { hasOtherWorktree, listWorktrees, worktreeFolder, worktreeName } from './worktrees'
 
 export type { TabHost, TabState } from './tab-host'
 
@@ -365,6 +368,8 @@ const CHROME_ESC_FREE = `(() => {
 })()`
 /** What the setup card shows to agree to, before main gives it an id */
 type ShownConsent = Omit<SetupConsent, 'id'>
+/** The worktree menu opens within this, saying so when the list isn't there (a dead network disk) */
+const WORKTREES_WAIT_MS = 6000
 /** One agreement covers the agent too: the card says so under what runs. */
 const AGENT_TOO = `Your agent will work in this folder too. It loads the project’s own agent settings (like .claude/settings.json), which can run commands on ${YOUR_COMPUTER}. Only start projects you trust.`
 /** A project trusted to run a start command set in Gui, and nothing of its own yet */
@@ -796,6 +801,10 @@ export class ProjectTab implements ChatPanelOwner {
    * once it's trusted and checked, as it opens and after each turn.
    */
   private canvasInRepo = false
+  /** The latest `refreshBranch`: an earlier one that ends after it is out of date */
+  private branchReads = 0
+  /** The worktree menu is on its way: a second click waits for that one */
+  private listingWorktrees = false
   /**
    * The preview's current page isn't the app's: it's Chromium's error page for a load that
    * failed, which fires dom-ready like any page and must not take the failure back; or it came
@@ -1465,7 +1474,7 @@ export class ProjectTab implements ChatPanelOwner {
       const [{ project, apps, choosing }, saved, branch] = await Promise.all([
         resolveProject(root, lookupProjectSetting(getPrefs().apps, root) ?? null, defaultPm),
         loadHistory(file),
-        branchStatus(root),
+        this.readBranch(root),
       ])
       // Brand-new linked worktree tab: inherit the main worktree's active agent if enabled.
       let inheritedAgent: AgentId | null = null
@@ -2815,6 +2824,8 @@ export class ProjectTab implements ChatPanelOwner {
     this.consent = null
     this.declinedStart = null
     if (this.state.setup?.consent) this.patchSetup({ consent: null })
+    // Trusted now, if it wasn't: the branch's name may open the worktree menu.
+    void this.refreshBranch()
     return true
   }
 
@@ -5521,11 +5532,18 @@ export class ProjectTab implements ChatPanelOwner {
   async refreshBranch() {
     const root = this.state.project?.root
     if (!root || this.resources.board || this.state.remote) return
-    const branch = await branchStatus(root)
-    if (this.disposed || this.state.project?.root !== root) return
-    const now = this.state.branch
-    if (now?.branch === branch?.branch && (now === null) === (branch === null)) return
+    const read = ++this.branchReads
+    const branch = await this.readBranch(root)
+    if (this.disposed || this.state.project?.root !== root || read !== this.branchReads) return
+    if (isDeepStrictEqual(this.state.branch, branch)) return
     this.patch({ branch })
+  }
+
+  private async readBranch(root: string): Promise<BranchStatus | null> {
+    const status = await branchStatus(root)
+    if (!status) return null
+    // Git lists the worktrees, and it only runs for a project the user trusts.
+    return { ...status, worktrees: (await isTrusted(root)) && (await hasOtherWorktree(root)) }
   }
 
   // Project setup (WindowState.setup)
@@ -7692,6 +7710,48 @@ export class ProjectTab implements ChatPanelOwner {
       window: this.host.win,
       ...(at && { x: Math.round(at.x), y: Math.round(at.y) }),
     })
+  }
+
+  /**
+   * The repository's worktrees, under the branch's name in the toolbar, as git lists them now;
+   * `open` opens the chosen one as its folder would be, in a tab of its own.
+   */
+  async showWorktreeMenu(open: (root: string) => void, at: Point) {
+    const root = this.state.project?.root
+    if (!root || !this.state.branch?.worktrees || this.listingWorktrees) return
+    const { resources } = this
+    const generation = resources.generation
+    this.listingWorktrees = true
+    const worktrees = await Promise.race([this.listWorktrees(root), sleep(WORKTREES_WAIT_MS, null)])
+      .catch((error: unknown) => {
+        console.error('[gui] failed to list the worktrees', error)
+        return null
+      })
+      .finally(() => {
+        this.listingWorktrees = false
+      })
+    // Another tab or project showed meanwhile.
+    if (this.disposed || !resources.stillCurrent(generation) || !this.host.isActive(this)) return
+    popupMenu(
+      worktrees?.length
+        ? worktrees.map((worktree) => ({
+            type: 'checkbox',
+            label: menuLabel(promptName(worktreeName(worktree))),
+            sublabel: promptName(worktreeFolder(worktree.path)),
+            checked: worktree.current,
+            click: () => {
+              if (!worktree.current) open(worktree.target)
+            },
+          }))
+        : [{ label: 'Couldn’t list the worktrees', enabled: false }],
+      { window: this.host.win, x: Math.round(at.x), y: Math.round(at.y) },
+    )
+  }
+
+  private async listWorktrees(root: string) {
+    // Trust can be taken back in Settings while the project is open.
+    if (!(await isTrusted(root)) || !(await developerTools.gitAvailable())) return null
+    return listWorktrees(root, await getShellEnv())
   }
 
   // Plumbing

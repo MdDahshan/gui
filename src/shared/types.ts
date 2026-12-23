@@ -291,6 +291,8 @@ export interface RecentProject {
 export interface BranchStatus {
   /** Null when no branch is checked out */
   branch: string | null
+  /** The project is trusted and its repository has another worktree: its name opens the menu */
+  worktrees: boolean
 }
 
 /** An archived chat, as a project's list of them shows it */

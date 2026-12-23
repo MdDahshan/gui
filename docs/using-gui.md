@@ -233,7 +233,7 @@ Press ⌘J to open the bottom drawer with dev server logs and built-in terminals
 - Closing a terminal with **×** ends the shell and its child processes. Terminals keep running in background tabs.
 - Drag the top edge of the drawer to resize it, or double-click to reset its height.
 
-The toolbar displays your project's current git branch (read-only). Use your agent or the terminal for git commands.
+The toolbar displays your project's current git branch (read-only). Use your agent or the terminal for git commands. If the repository has more than one worktree, click the branch name to open another one in its own tab, or go to its tab if it's already open.
 
 ## Canvases
 

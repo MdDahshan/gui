@@ -71,6 +71,7 @@ const api: GuiApi = {
   openAgentSettings: send(Send.openAgentSettings),
   showChatMenu: send(Send.showChatMenu),
   showProjectMenu: send(Send.showProjectMenu),
+  showWorktreeMenu: send(Send.showWorktreeMenu),
   newBoard: send(Send.newBoard),
   openBoard: send(Send.openBoard),
   showRecentBoardMenu: send(Send.showRecentBoardMenu),
