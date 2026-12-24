@@ -1725,8 +1725,15 @@ function StartScreen({ state }: { state: WindowState }) {
   const shown = useRef(view.form)
   shown.current = view.form
   const anyReady = state.agents.some((agent) => agent.enabled && agent.status === 'ready')
+  // The user's own agent, there but too old: its update is offered, not another agent.
+  const outdated = state.agents.some(({ id, enabled, update }) => {
+    return id === state.agentId && enabled && update !== null
+  })
   const connect =
-    !anyReady && (connecting || !checkingAgents(state.agents, state.agentId)) && !otherAgents
+    !anyReady &&
+    !outdated &&
+    (connecting || !checkingAgents(state.agents, state.agentId)) &&
+    !otherAgents
   useEffect(() => {
     if (connect) setConnecting(true)
   }, [connect])

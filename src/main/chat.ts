@@ -83,7 +83,7 @@ import {
 } from './chat-paths'
 import { GUI_TOOL_LABELS, previewTool } from './chat-tools'
 import type { Checkpoints } from './checkpoints'
-import { type DetailedError, describeError, TimeoutError } from './errors'
+import { AgentTooOldError, type DetailedError, describeError, TimeoutError } from './errors'
 import {
   archiveChat,
   HistoryWriter,
@@ -1135,8 +1135,8 @@ export class ChatController extends EventEmitter<ChatEvents> {
       } else this.enqueueEntry(entry)
       return true
     }
-    // An agent that isn't installed or signed in can't take it yet: it waits, with the setup
-    // step above it, and goes out once the agent is ready (refreshAgent).
+    // An agent that isn't installed or signed in, or is too old, can't take it yet: it waits,
+    // with the setup step above it, and goes out once the agent is ready (refreshAgent).
     if (needsSetup(this.meta.agent)) {
       if (!this.enqueue(text, images, recordings, followUp, textEdit, spoken)) return false
       this.patchMeta({ queuePaused: true, queuePauseReason: 'setup' })
@@ -1237,8 +1237,8 @@ export class ChatController extends EventEmitter<ChatEvents> {
   }
 
   /**
-   * Sets up the chat's agent from the chat: downloads it if Gui can, signs in, or checks it
-   * again (`agentHealth.connect`). Messages held for it go out once it's ready.
+   * Sets up the chat's agent from the chat: downloads it if Gui can, signs in, updates it, or
+   * checks it again (`agentHealth.connect`). Messages held for it go out once it's ready.
    */
   setUpAgent() {
     return agentHealth.connect(this.meta.agentId)
@@ -2401,8 +2401,9 @@ export class ChatController extends EventEmitter<ChatEvents> {
         const { message, detail } = describeError(error)
         this.patchMeta({ status: 'error', error: message, errorDetail: detail })
         // Gui thought the agent was there. Look again, so the chat's setup step (install,
-        // sign in) shows in place of this error from now on.
-        if (error instanceof AgentMissingError) void agentHealth.check(this.meta.agentId)
+        // update) shows in place of this error from now on.
+        if (error instanceof AgentMissingError || error instanceof AgentTooOldError)
+          void agentHealth.check(this.meta.agentId)
         else void agentHealth.rescan()
       } else {
         agent.dispose()

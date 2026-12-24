@@ -593,7 +593,9 @@ export interface GuiApi {
   restartToUpdate(): void
   /**
    * Gets the agent working in one step: downloads it if Gui can (or opens its install
-   * page), then runs its sign-in. Progress and the outcome arrive through `WindowState.agents`.
+   * page), then runs its sign-in. One that's too old: runs its update in the user's terminal, or
+   * copies the command (`AgentHealth.update`). Progress and the outcome arrive through
+   * `WindowState.agents`.
    */
   connectAgent(agentId: AgentId): Promise<void>
 

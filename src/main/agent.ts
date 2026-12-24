@@ -14,6 +14,7 @@ import {
 } from '../shared/types'
 import {
   AgentMissingError,
+  cliVersion,
   meetsVersion,
   pinnedAgent,
   readCliVersion,
@@ -33,11 +34,12 @@ import {
 } from './agent-protocol'
 import {
   type AgentDefinition,
+  type AgentLaunch,
   type PermissionControls,
   type PermissionPolicy,
   resolveAgent,
 } from './agents'
-import { AgentError, DetailedError, TimeoutError } from './errors'
+import { AgentError, AgentTooOldError, DetailedError, TimeoutError } from './errors'
 import { type CommandFallback, findAgentCommand } from './executables'
 import {
   type DeclaredControls,
@@ -103,6 +105,8 @@ async function requireExecutable(
   return path
 }
 
+type MinVersion = NonNullable<Extract<AgentLaunch, { kind: 'command' }>['minVersion']>
+
 /**
  * Refuses a CLI older than `minVersion` before it's started: an older one may not have the
  * command Gui runs, and take its arguments as something else (an older `muse` reads `acp` as a
@@ -112,7 +116,7 @@ async function requireExecutable(
 export async function requireVersion(
   agent: Pick<AgentDefinition, 'name'>,
   path: string,
-  minVersion: { version: string; update: string },
+  minVersion: MinVersion,
   env: NodeJS.ProcessEnv,
 ) {
   const read = await readCliVersion(path, env)
@@ -123,11 +127,19 @@ export async function requireVersion(
       : new DetailedError(message, read.detail)
   }
   if (meetsVersion(read.version, minVersion.version)) return
-  throw new AgentError(
-    `Gui needs ${agent.name} ${minVersion.version} or newer (yours is ${read.version}). Update it by running \`${minVersion.update}\` in a terminal, then try again.`,
-    null,
-    'too_old',
+  throw new AgentTooOldError(
+    `Gui needs ${agent.name} ${minVersion.version} or newer. You have ${read.version}.`,
+    read.version,
+    minVersion.update(read.version),
   )
+}
+
+/** The version of the agent CLI the user installed, read afresh; null when Gui couldn't. */
+export async function installedVersion(id: AgentId) {
+  const [{ launch }, env] = await Promise.all([resolveAgent(id), getShellEnv()])
+  if (launch.kind !== 'command') return null
+  const found = await findAgentCommand(launch.command, launch.fallback, env.PATH)
+  return found && cliVersion(found.path, env)
 }
 
 async function spawnSpec(agent: AgentDefinition, env: NodeJS.ProcessEnv): Promise<SpawnSpec> {

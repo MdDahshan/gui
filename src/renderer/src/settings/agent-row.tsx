@@ -1,5 +1,6 @@
 import { type ReactNode, useId, useState } from 'react'
 import type { AgentHealth, AgentId } from '../../../shared/types'
+import { UpdateButton } from '../agents/agent-card'
 import { AgentIcon } from '../agents/agent-icon'
 import { Button } from '../components/ui/button'
 import { Switch } from '../components/ui/switch'
@@ -8,6 +9,7 @@ import { TechnicalDetails } from '../lib/disclosure'
 import { readableError } from '../lib/errors'
 import { InlineError } from '../lib/field'
 import { ListItem } from '../lib/surface'
+import { Code } from '../lib/ui'
 import { AgentOffLabel, AgentStatusLabel } from './agent-status'
 import { useAction } from './use-action'
 
@@ -25,9 +27,9 @@ interface AgentRowProps {
 }
 
 /**
- * One agent in a settings list: its own icon, its name with its status under it, then Sign in
- * or Try again and the on/off switch, the switches in one column. The status word carries the
- * color; what the agent said and its Details come under those two lines in the text's own
+ * One agent in a settings list: its own icon, its name with its status under it, then Sign in,
+ * Update or Try again and the on/off switch, the switches in one column. The status word carries
+ * the color; what the agent said and its Details come under those two lines in the text's own
  * colors, and only a failed action here is red.
  */
 export function AgentRow({ agentId, name, health, detail, actions, error }: AgentRowProps) {
@@ -90,6 +92,7 @@ export function AgentRow({ agentId, name, health, detail, actions, error }: Agen
               {live.signIn.label}
             </Button>
           )}
+          {live?.status === 'too-old' && <UpdateButton health={live} action={retry} />}
           {live?.status === 'error' && (
             <Button loading={retry.pending} onClick={() => tryAgain(live)}>
               Try again
@@ -108,6 +111,11 @@ export function AgentRow({ agentId, name, health, detail, actions, error }: Agen
       }
     >
       {message && <p className="select-text text-pretty text-small text-muted">{message}</p>}
+      {live?.status === 'too-old' && live.update && (
+        <p className="select-text text-caption text-subtle">
+          <Code>{live.update.command}</Code>
+        </p>
+      )}
       {live?.status === 'error' && live.detail && <TechnicalDetails text={live.detail} />}
       {signInError && <InlineError>{signInError}</InlineError>}
       {retry.error && <InlineError>{retry.error}</InlineError>}

@@ -43,6 +43,7 @@ One word per concept across every user-facing string. Internal code names can di
 | Ready | Installed (as status) | start screen, Settings (`agent-status.tsx`) | Unchecked installed agents read **Not checked** with **Check now** |
 | Not installed | not on your PATH | start screen, Settings, Agent menu sublabel | Button: `"Install {name}"` (in Settings: `"Install"` with accessible name). Hint uses `THIS_COMPUTER` |
 | Turn on / Off | Enable, Enabled | agent card (`agent-card.tsx`), Settings switch (`agent-row.tsx`) | Status `"Off"`; switch label is the agent's name |
+| Update needed | Unavailable, outdated | agent status (a version older than Gui runs) | Button: `"Update {name}"`, or `"Copy command"` on Windows |
 | Unavailable | error, failed | agent status | Button: `"Try again"` |
 | Sign in | Log in, Login | everywhere | Consistent across app and site |
 | custom agent | ACP agent | Settings → Agents (`agents-section.tsx`) | `"For agents that use the Agent Client Protocol."` Spell out once; avoid the acronym |

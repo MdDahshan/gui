@@ -110,12 +110,13 @@ Agents communicate over the [Agent Client Protocol](https://agentclientprotocol.
 - **Claude Code and Codex binaries (`src/main/agent-binaries.ts`):** Gui does not ship their CLIs. It uses your install when its version matches the adapter; otherwise **Install** downloads the exact version from npm, verifies its `bun.lock` hash, and stores it in Gui's data folder without touching your install.
 - **Native ACP CLIs** (Grok Build, Kiro, OpenCode, Devin, Cursor, fx, jcode, Muse Code, Antigravity CLI) and the `pi` / `amp` CLIs are resolved from your login-shell `PATH`.
 - On launch, Gui checks bundled agents and the selected agent by starting (not prompting) a session. **Check again** in **Settings → Agents** checks every installed agent. Each agent's own config (`CLAUDE.md`, hooks, Codex/OpenCode/Pi settings) applies as usual.
+- **Too old:** a native CLI below its `minVersion` (`src/main/agents.ts`) reads **Update needed** and holds the chat's messages. Its button runs the update in the user's terminal (`src/main/terminal.ts`; on Windows it copies the command). Each time the user comes back, Gui reads the version again and checks the agent once it changed.
 
 ### Agent-specific rules
 
 - **Muse Code:** runs `muse acp --trust-workspace` (minimum 1.4.23, checked via `muse --version`, since older builds treat `acp` as a prompt). The flag trusts the workspace for that run only so Muse passes MCP servers and loads project skills/rules/hooks without changing Muse's own trust list (Gui only starts sessions in Gui-trusted folders). Saved `muse-model:…` IDs migrate to plain IDs.
 - **Antigravity CLI:** runs `agy acp --process-per-session` (minimum 1.5.0), required for `agy` to advertise HTTP MCP support. Replaces retired Gemini CLI: saved Gemini selections map to Antigravity CLI and resume in a new session (`currentAgentId` in `src/shared/types.ts`).
-- **OpenCode:** runs `opencode acp` (minimum 2.2.6, v2). Older v1 installs are rejected with update instructions (`opencode upgrade --major`).
+- **OpenCode:** runs `opencode acp` (minimum 2.2.6, v2). The update command depends on the version: `opencode upgrade --major` from 1.19.0 until 2.0.0, which is what takes v1 to v2, and `opencode upgrade` for any other (the flag doesn't exist there, and nothing is updated with it).
 - **Cursor:** runs `cursor-agent`, or `agent` only when its resolved path belongs to Cursor (`src/main/executables.ts`). Plan approvals appear in chat; custom question forms are skipped with a prompt to ask in normal chat.
 - **Amp:** chats resume across restarts (`amp-acp` 0.12). Runs tools without prompts by default unless Amp's own permissions are configured.
 - **Pi and jcode:** do not receive Gui's preview tools (`pi-acp` does not forward MCP servers; `jcode` uses only MCP servers from its own config). `jcode` has no login; until running `jcode` in a terminal creates `~/.jcode/config.json`, sessions fail, so Gui offers that setup as sign-in.

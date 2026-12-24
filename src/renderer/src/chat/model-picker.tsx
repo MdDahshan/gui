@@ -324,6 +324,8 @@ function stateText(choice: AgentChoice, hasModels: boolean) {
       return 'Installing…'
     case 'signing-in':
       return 'Signing in…'
+    case 'updating':
+      return 'Updating…'
     default:
       return choice.note ?? (hasModels ? null : 'No models to choose')
   }

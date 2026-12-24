@@ -69,6 +69,8 @@ export interface AgentHealth {
     | 'signing-in'
     | 'ready'
     | 'signed-out'
+    | 'too-old'
+    | 'updating'
     | 'error'
   message: string | null
   /** Technical detail behind `message` (exit code, stderr), shown on request */
@@ -85,6 +87,11 @@ export interface AgentHealth {
   install: 'install' | 'update' | null
   /** Download progress while installing: bytes so far and total (null when unknown) */
   progress: { received: number; total: number | null } | null
+  /**
+   * The user's own CLI is older than Gui runs: its version, the command that updates it from
+   * there, and whether Gui can run that in the user's terminal (on Windows its button copies it)
+   */
+  update: { version: string; command: string; inTerminal: boolean } | null
   /** The CLI Gui runs for this agent, once found */
   binary: { source: AgentBinarySource; version: string } | null
   /** Its models and effort levels, as its last check reported them (before the user's choice) */
@@ -123,8 +130,8 @@ export interface RecentModel {
 }
 
 /**
- * The agent can't take a message until the user sets it up: it isn't installed or signed in,
- * or it's being installed or signed in to right now. A chat holds messages until it's ready.
+ * The agent can't take a message until the user sets it up: it isn't installed or signed in or is
+ * too old, or that's being dealt with right now. A chat holds messages until it's ready.
  */
 export function needsSetup(health: AgentHealth | null) {
   const status = health?.status
@@ -132,7 +139,9 @@ export function needsSetup(health: AgentHealth | null) {
     status === 'not-installed' ||
     status === 'installing' ||
     status === 'signed-out' ||
-    status === 'signing-in'
+    status === 'signing-in' ||
+    status === 'too-old' ||
+    status === 'updating'
   )
 }
 
@@ -1435,7 +1444,7 @@ export interface ChatMeta {
   /** Technical detail behind `error` (exit code, stderr), shown on request */
   errorDetail: string | null
   /**
-   * The agent's install and sign-in state, so the chat can set it up in place: while it
+   * The agent's install, sign-in and update state, so the chat can set it up in place: while it
    * `needsSetup`, messages wait in the queue (paused for 'setup') and go out once it's ready
    */
   agent: AgentHealth | null

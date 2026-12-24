@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import {
   outsideMcpUrl,
   outsideSetup,
@@ -12,6 +12,7 @@ import { SegmentedControl, SegmentedControlItem } from '../components/ui/segment
 import { Switch } from '../components/ui/switch'
 import { gui } from '../lib/api'
 import { cn } from '../lib/cn'
+import { SwapLabel, useCopied } from '../lib/copied'
 import { Disclosure, useReveal } from '../lib/disclosure'
 import { InlineError } from '../lib/field'
 import { Check } from '../lib/icons'
@@ -36,45 +37,6 @@ const TARGETS: { value: SetupTarget; label: string }[] = [
 
 /** Where the token goes in the setup shown; Copy puts the real one in. */
 const HIDDEN_TOKEN = '••••••••'
-
-/** Stacks idle and active button labels in one grid cell so toggling Copy → Copied never shifts layout. */
-function SwapLabel({
-  active,
-  idle,
-  activeText,
-}: {
-  active: boolean
-  idle: string
-  activeText: string
-}) {
-  return (
-    <span className="inline-grid place-items-center">
-      <span
-        aria-hidden={active || undefined}
-        className={active ? 'invisible col-start-1 row-start-1' : 'col-start-1 row-start-1'}
-      >
-        {idle}
-      </span>
-      <span
-        aria-hidden={!active || undefined}
-        className={active ? 'col-start-1 row-start-1' : 'invisible col-start-1 row-start-1'}
-      >
-        {activeText}
-      </span>
-    </span>
-  )
-}
-
-/** True for a moment after `copied` is set, for a Copy button's "Copied". */
-function useCopied() {
-  const [copied, setCopied] = useState(false)
-  useEffect(() => {
-    if (!copied) return
-    const timer = setTimeout(() => setCopied(false), 1500)
-    return () => clearTimeout(timer)
-  }, [copied])
-  return [copied, setCopied] as const
-}
 
 /**
  * Where a line of setup may break: between these pieces, at a space, and never inside one. A
