@@ -8,7 +8,12 @@ import {
   useRef,
   useState,
 } from 'react'
-import { DEVICE_NAMES, type DeviceKind, type DeviceState } from '../../../shared/device'
+import {
+  DEVICE_NAMES,
+  DEVICE_NOUNS,
+  type DeviceKind,
+  type DeviceState,
+} from '../../../shared/device'
 import type { StartForm } from '../../../shared/ipc'
 import { IS_MAC, THIS_COMPUTER, YOUR_COMPUTER } from '../../../shared/platform'
 import {
@@ -169,6 +174,7 @@ export function Canvas({ state }: { state: WindowState }) {
         <DeviceScreen
           key={preview.deviceSession}
           device={preview.device}
+          kind={preview.target === 'android' ? 'android' : 'iphone'}
           session={preview.deviceSession}
           selecting={preview.selecting}
           agentActive={preview.agent !== null}
@@ -613,7 +619,7 @@ function PhoneCard({ kind, device }: { kind: DeviceKind; device: DeviceState }) 
     <SetupCard
       icon={failed ? TriangleAlert : Smartphone}
       tone={failed ? 'danger' : 'neutral'}
-      heading={failed ? `Couldn’t show the ${name}` : `${name} needs setting up`}
+      heading={failed ? `Couldn’t show the ${DEVICE_NOUNS[kind]}` : `${name} needs setting up`}
       role={failed ? 'alert' : 'status'}
       detail={device.message}
       actions={
@@ -1400,7 +1406,7 @@ const FORMS: Record<
 const TEMPLATE_HINTS: Record<ProjectTemplate, string> = {
   website: 'A clean landing page ready to customize.',
   dashboard: 'An app dashboard with sample data.',
-  mobile: 'An Expo app with one screen, previewed on an iPhone.',
+  mobile: 'An Expo app with one screen, previewed on a phone.',
   blank: 'An empty project ready for your agent to build from scratch.',
 }
 

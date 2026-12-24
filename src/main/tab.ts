@@ -415,6 +415,9 @@ const sameRect = (a: Rect, b: Rect) =>
 /** Why nothing was picked, as the chat says it. */
 class NotPicked extends Error {}
 
+/** The phones this machine can show. */
+const availableDevices = () => DEVICE_KINDS.filter((kind) => !deviceUnavailable(kind))
+
 /** The app's address, once its server is up and until it isn't. */
 const runningUrl = ({ status, url }: DevServerState) => (status === 'running' ? url : null)
 
@@ -947,7 +950,7 @@ export class ProjectTab implements ChatPanelOwner {
         canGoForward: false,
         error: null,
         ...WEB_TARGET,
-        devices: DEVICE_KINDS.filter((kind) => !deviceUnavailable(kind)),
+        devices: availableDevices(),
         viewport: 'desktop',
         frame: null,
         zoom: 1,
@@ -3465,7 +3468,10 @@ export class ProjectTab implements ChatPanelOwner {
     this.layout()
   }
 
-  /** What the project's preview was last chosen to be; until then, an Expo app is on an iPhone. */
+  /**
+   * What the project's preview was last chosen to be. Until then, an Expo app is on an iPhone on
+   * a Mac and its web page elsewhere: Android's emulator only starts once it's asked for.
+   */
   private showSavedTarget() {
     const { project, preview } = this.state
     if (!project) return
@@ -3508,7 +3514,7 @@ export class ProjectTab implements ChatPanelOwner {
     const open: OpenApp = async (url, phone) => {
       const { project } = this.state
       if (!project?.expo) return openPage(url, phone)
-      const driver = await openExpoApp(url, phone, project)
+      const driver = await openExpoApp(url, phone, project, undefined, target)
       const device = driver?.named()
       if (!device || phone.signal.aborted) return
       let views = resources.expoViews
@@ -3517,7 +3523,7 @@ export class ProjectTab implements ChatPanelOwner {
         phone.signal.addEventListener('abort', () => opened.close(), { once: true })
         resources.expoViews = views = opened
       }
-      views.open(Number(new URL(url).port) || 80, device)
+      views.open(Number(new URL(url).port) || 80, device, target)
     }
     showDevice(resources, target, createDriver(target), changed, track, open)
   }
@@ -5893,6 +5899,14 @@ export class ProjectTab implements ChatPanelOwner {
     if (devServer.status === 'running' || devServer.status === 'starting') return
     this.missingCommand = false
     void this.retryStartup()
+  }
+
+  /** The login shell's environment is known, and may have Android's tools: a phone to preview on. */
+  devicesFound() {
+    const devices = availableDevices()
+    if (this.disposed || devices.length === this.state.preview.devices.length) return
+    this.patchPreview({ devices })
+    if (!this.state.remote) this.showSavedTarget()
   }
 
   /** What to install before starting: after a failed install, all of it again. */
