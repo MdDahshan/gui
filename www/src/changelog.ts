@@ -12,7 +12,7 @@ export interface Release {
 export const releases: Release[] = [
   {
     version: '0.1.0-alpha.52',
-    date: '2026-12-23',
+    date: '2026-12-24',
     changes: [
       'Open the canvases you already have: the project menu lists the ones in your project’s folder, including any that arrive with a git pull. For a canvas kept somewhere else, choose Open Existing Canvas… and pick its canvas.json, or open that file with Gui.',
       'If a git pull leaves a conflict in a canvas’s canvas.json, the canvas still opens. Gui keeps the frames from both versions and saves a clean file.',
