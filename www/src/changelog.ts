@@ -11,6 +11,13 @@ export interface Release {
 
 export const releases: Release[] = [
   {
+    version: '0.1.0-alpha.53',
+    date: '2026-12-24',
+    changes: [
+      'Record with Voice now works on Windows: talk and point while you record, and your agent gets your words with where you were pointing. The first time, Gui asks whether to download a speech model (672 MB, once). It understands English and 24 other European languages, your voice stays on your computer, and Settings → Storage deletes the model.',
+    ],
+  },
+  {
     version: '0.1.0-alpha.52',
     date: '2026-12-24',
     changes: [
