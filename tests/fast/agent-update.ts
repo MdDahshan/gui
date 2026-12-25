@@ -18,7 +18,7 @@ import type { AgentHealth, Turn } from '../../src/shared/types'
 // own, with no terminal opened, and a run keeps the first stubs it loads.
 //
 // An OpenCode the user installed long ago is too old for Gui, and takes one or two updates in
-// their own terminal. Gui offers the command its version has, and looks again on their return.
+// their own terminal. Gui offers the command, and looks again on their return.
 
 const dir = mkdtempSync(join(tmpdir(), 'gui-agent-update-'))
 const bin = join(dir, 'bin')
@@ -148,7 +148,7 @@ async function until(check: () => boolean) {
 }
 
 beforeEach(() => {
-  installed('1.18.35')
+  installed('0.14.7')
   writeFileSync(readsFile, '')
   copied.length = 0
   terminal.length = 0
@@ -169,8 +169,8 @@ test('one that’s too old says both versions and the command that updates it', 
   await store.check('opencode')
   expect(opencode()).toMatchObject({
     status: 'too-old',
-    message: `Gui needs OpenCode ${floor} or newer. You have 1.18.35.`,
-    update: { version: '1.18.35', command: 'opencode upgrade', inTerminal: true },
+    message: `Gui needs OpenCode ${floor} or newer. You have 0.14.7.`,
+    update: { version: '0.14.7', command: 'opencode upgrade', inTerminal: true },
     signIn: null,
     install: null,
   })
@@ -194,16 +194,16 @@ test('updated in two steps: Gui looks each time the user is back, until it’s n
   expect(seen).toEqual([])
   expect(opencode().status).toBe('updating')
 
-  // npm's went to the last 1.x: too old still, and it takes another command from there.
-  installed('1.19.6')
+  // Updated, and too old still: the card names the version they have now.
+  installed('0.15.0')
   await store.onAppFocus()
   expect(opencode()).toMatchObject({
     status: 'too-old',
-    message: `Gui needs OpenCode ${floor} or newer. You have 1.19.6.`,
-    update: { version: '1.19.6', command: 'opencode upgrade --major' },
+    message: `Gui needs OpenCode ${floor} or newer. You have 0.15.0.`,
+    update: { version: '0.15.0', command: 'opencode upgrade' },
   })
   await store.connect('opencode')
-  expect(terminal).toEqual(['opencode upgrade', 'opencode upgrade --major'])
+  expect(terminal).toEqual(['opencode upgrade', 'opencode upgrade'])
 
   installed('opencode v2.6.7')
   await store.onAppFocus()
@@ -238,7 +238,7 @@ test('a version it can’t read, mid-update, changes nothing', async () => {
 })
 
 test('gone for a moment mid-update, as npm swaps it: still updating, not “isn’t installed”', async () => {
-  installed('1.19.6')
+  installed('0.15.0')
   await store.check('opencode')
   await store.connect('opencode')
   const seen = watch()
@@ -274,7 +274,7 @@ test('a terminal that doesn’t open is the button’s error, and the button sta
   await store.check('opencode')
   terminalError = 'Couldn’t open Terminal: no'
   await expect(store.connect('opencode')).rejects.toThrow('Couldn’t open Terminal: no')
-  expect(opencode()).toMatchObject({ status: 'too-old', update: { version: '1.18.35' } })
+  expect(opencode()).toMatchObject({ status: 'too-old', update: { version: '0.14.7' } })
   terminalError = null
   await store.connect('opencode')
   expect(opencode().status).toBe('updating')
@@ -337,9 +337,9 @@ test('in the chat, a message waits for the update and goes out once it’s ready
   await tab.chat.setUpAgent()
   expect(terminal).toEqual(['opencode upgrade'])
   expect(tab.chat.send('And bigger')).toBe(true)
-  installed('1.19.6')
+  installed('0.15.0')
   await agentHealth.onAppFocus()
-  expect(tab.meta().agent?.update?.command).toBe('opencode upgrade --major')
+  expect(tab.meta().agent?.update?.version).toBe('0.15.0')
   expect(started).toEqual([])
 
   installed('opencode v2.6.7')
@@ -355,10 +355,10 @@ test('a message that finds it too old brings the setup card up, and Retry waits 
   await agentHealth.check('opencode')
   const tab = await open()
   expect(tab.meta().agent?.status).toBe('ready')
-  installed('1.19.6')
+  installed('0.15.0')
   expect(tab.chat.send('Make it red')).toBe(true)
   await until(() => tab.meta().agent?.status === 'too-old' && tab.meta().retryTurnId !== null)
-  expect(tab.turns()[0]?.error).toBe(`Gui needs OpenCode ${floor} or newer. You have 1.19.6.`)
+  expect(tab.turns()[0]?.error).toBe(`Gui needs OpenCode ${floor} or newer. You have 0.15.0.`)
 
   const started = tab.holdTurns()
   expect(tab.chat.retry(tab.meta().retryTurnId ?? '')).toBe(true)

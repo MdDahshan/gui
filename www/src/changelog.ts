@@ -16,7 +16,8 @@ export const releases: Release[] = [
     changes: [
       'Preview on Android: with Android Studio’s emulator installed, pick Android in the viewport menu. Web apps open in Chrome on your own virtual phone and Expo apps open in Expo Go, and you can tap, type and pick components in either. Gui never saves anything to that virtual phone.',
       'Record with Voice now works on Windows: talk and point while you record, and your agent gets your words with where you were pointing. The first time, Gui asks whether to download a speech model (672 MB, once). It understands English and 24 other European languages, your voice stays on your computer, and Settings → Storage deletes the model.',
-      'When OpenCode, Antigravity CLI or Muse Code is too old for Gui, one button updates it in your terminal, and messages you send meanwhile go out once it’s ready. On Windows, the button copies the command. For OpenCode, it’s now the command that works for your version.',
+      'When OpenCode, Antigravity CLI or Muse Code is too old for Gui, one button updates it in your terminal, and messages you send meanwhile go out once it’s ready. On Windows, the button copies the command.',
+      'OpenCode 1 works in Gui again, from version 1.0.0.',
     ],
   },
   {
