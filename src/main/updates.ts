@@ -22,6 +22,7 @@ import { projectsClosing } from './project-handoff'
 import { resumeUpdates, type UpdateExecutor } from './resume-update'
 import { forgetBlockList } from './update-block-list'
 import { updateButton } from './update-button'
+import { sendOnlyVersion, updateHeaders } from './update-headers'
 import { updatePrompts } from './update-prompts'
 import { updateSchedule } from './update-schedule'
 import { followArmFeed } from './windows-arm-updates'
@@ -211,8 +212,8 @@ async function checkDeb() {
     const result = await debCheck({
       fetchFeed: async (url) => {
         const response = await net.fetch(url, {
-          // So usegui.com counts this update check as it counts the others (www/worker.js).
-          headers: { 'User-Agent': `Gui/${app.getVersion()}` },
+          // As the others say it, so usegui.com counts this update check too (www/worker.js).
+          headers: updateHeaders(app.getVersion()),
           cache: 'no-store',
           signal: AbortSignal.timeout(FEED_TIMEOUT),
         })
@@ -260,8 +261,7 @@ function loadUpdater() {
     autoUpdater.autoInstallOnAppQuit = true
     autoUpdater.disableWebInstaller = true
     if (IS_WINDOWS && process.arch === 'arm64') followArmFeed(autoUpdater, app.getVersion())
-    // So usegui.com can count update checks by version (www/worker.js); nothing else about the user.
-    autoUpdater.requestHeaders = { 'User-Agent': `Gui/${app.getVersion()}` }
+    sendOnlyVersion(autoUpdater, app.getVersion())
     // Also on every later check while the downloaded file is still good (AppUpdater.js:604).
     autoUpdater.on('update-downloaded', (info) => {
       schedule.downloaded(info.version)
