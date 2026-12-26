@@ -52,32 +52,72 @@ function scrub(text: string, max: number) {
   return scrubPaths(text, homedir()).slice(0, max)
 }
 
-/** Ends a user name in a Windows path: a separator, or a character no file name has. */
+/** A user name in a Windows path: up to a separator, or a character no file name has. */
 const WINDOWS_NAME = '[^\\\\/\\r\\n"\'<>|:*?]+'
 
 /**
+ * A user name that may have spaces, in a path other words can follow (`/home/ada not found`):
+ * up to a separator if one ends it (`Ada O'Brien/x`), else one word. Without the characters no
+ * user name has, and no longer than any name is, so words up to a later path aren't taken for one.
+ */
+const NOT_IN_NAME = '\\\\/\\r\\n\\t"\'<>|:*?;,=()\\[\\]'
+const NAME_IN_PATH = `(?:[^${NOT_IN_NAME}]|'(?=\\w)){0,63}[^${NOT_IN_NAME}\\s.~](?=[\\\\/])`
+const NAME = `(?:${NAME_IN_PATH}|[^${NOT_IN_NAME}\\s]+)`
+
+/** Where the user's home folder ends, and not a longer name (`/home/ada` in `/home/adam`). */
+const HOME_ENDS = '(?!\\.?[\\p{L}\\p{N}_%-])'
+
+/** The user's home folder as texts have it, as patterns; a Windows one in any case. */
+function homePatterns(home: string) {
+  const forward = home.replaceAll('\\', '/')
+  const windows = /^[A-Za-z]:\\/.test(home)
+  const written = windows
+    ? [
+        home,
+        home.replaceAll('\\', '\\\\'),
+        forward,
+        encodeURI(forward),
+        forward.replace(/^(.):/, '/mnt/$1'),
+        forward.replace(/^(.):/, '/$1'),
+      ]
+    : [home]
+  return {
+    written: written.map((path) => path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')),
+    flags: windows ? 'giu' : 'gu',
+  }
+}
+
+/**
  * `text` with the user's home folder replaced by ~, and the name in any other user's folder
- * (/Users/name, C:\Users\name) too. A Windows home appears as `C:\Users\name`, escaped
- * (`C:\\Users\\name`), with slashes (`C:/Users/name`, as in file URLs) and in any case;
- * Windows user names may have spaces.
+ * (/Users/name, /home/name, C:\Users\name) too. A Windows home appears as `C:\Users\name`,
+ * escaped (`C:\\Users\\name`), with slashes (`C:/Users/name`, as in file URLs), as WSL and Git
+ * Bash have it (`/mnt/c/Users/name`, `/c/Users/name`) and in any case; Windows user names may
+ * have spaces. A folder inside WSL is `\\wsl.localhost\Ubuntu\home\name` or
+ * `\\wsl$\Ubuntu\home\name` on Windows, written in as many ways.
  */
 export function scrubPaths(text: string, home: string) {
-  let out = text.split(home).join('~')
-  if (/^[A-Za-z]:\\/.test(home)) {
-    const forward = home.replaceAll('\\', '/')
-    const variants = [home, home.replaceAll('\\', '\\\\'), forward, encodeURI(forward)]
-    for (const variant of variants) {
-      const escaped = variant.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-      out = out.replace(new RegExp(escaped, 'gi'), '~')
-    }
-  }
-  return out
-    .replace(new RegExp(`(\\\\+)(Users|Documents and Settings)\\1${WINDOWS_NAME}`, 'gi'), '$1$2$1~')
+  const { written, flags } = homePatterns(home)
+  const hideHome = (from: string, ends: string) =>
+    written.reduce((out, path) => out.replace(new RegExp(path + ends, flags), '~'), from)
+  const others = hideHome(text, HOME_ENDS)
     .replace(
-      new RegExp(`([A-Za-z]:/+)(Users|Documents and Settings)/${WINDOWS_NAME}`, 'gi'),
-      '$1$2/~',
+      new RegExp(
+        `(\\\\(?:Users|Documents and Settings)\\\\+)(?:${NAME_IN_PATH}|${WINDOWS_NAME})`,
+        'gi',
+      ),
+      '$1~',
     )
+    .replace(
+      new RegExp(
+        `([A-Za-z]:/+(?:Users|Documents and Settings)/)(?:${NAME_IN_PATH}|${WINDOWS_NAME})`,
+        'gi',
+      ),
+      '$1~',
+    )
+    .replace(new RegExp(`([\\\\/]home[\\\\/]+|/[a-z]/Users/)${NAME}`, 'gi'), '$1~')
     .replace(/\/Users\/[^/\s]+/g, '/Users/~')
+  // A home elsewhere (/srv/ada), where a longer name is in none of those folders.
+  return hideHome(others, '')
 }
 
 export function errorReport(kind: CrashKind, error: unknown): CrashReport {
