@@ -17,6 +17,10 @@ export function askWithoutCheck(root: string) {
   prefsEvents.emit('change', getPrefs())
 }
 
+/** Whether `agentId` is known to have no safety check in this project (only Claude can). */
+export const lacksCheck = (root: string, agentId?: AgentId) =>
+  agentId === 'claude' && withoutCheck.has(root)
+
 /**
  * Auto mode (`ChatMeta.autoApprove`): on for every project unless the user turned it off
  * there, which prefs remember by project root. A linked git worktree with no choice of its
@@ -52,7 +56,7 @@ export function setAutoApprove(root: string, on: boolean) {
 
 /** The project's own setting, or with `agentId`, whether that agent's chats there are in Auto. */
 export function isAutoApprove(root: string, agentId?: AgentId) {
-  if (agentId === 'claude' && withoutCheck.has(root)) return false
+  if (lacksCheck(root, agentId)) return false
   const { askRoots, autoRoots } = getPrefs()
   if (askRoots.includes(root)) return false
   // Every chat update asks this, and looking up the main checkout reads the disk.

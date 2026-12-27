@@ -247,6 +247,8 @@ export interface StartOptions {
    * (PermissionControls.sessionMeta). Health checks, which never prompt, leave it out.
    */
   permissions?: PermissionPolicy
+  /** Claude's own safety check is known to be missing here (auto-approve.ts `lacksCheck`) */
+  withoutCheck?: boolean
 }
 
 /** One session start: the MCP servers Gui had for the agent, and those it passed on. */
@@ -449,6 +451,7 @@ export class AgentSession {
   private declared: DeclaredControls = {}
   /** The Ask or Auto the session started with (see StartOptions.permissions) */
   private startedWith: PermissionPolicy | undefined
+  private withoutCheck = false
   /** A greeting the agent sends unprompted once the session starts (see sessionGreeting) */
   private greeting: string | null = null
   /** The session's settings and modes, as the agent last reported them */
@@ -501,6 +504,7 @@ export class AgentSession {
     resumeSessionId,
     authenticate,
     permissions,
+    withoutCheck = false,
   }: StartOptions): Promise<AgentInfo> {
     // Looked up at start, so edits to agents.json apply to the next session.
     const [definition, shellEnv] = await Promise.all([resolveAgent(this.agentId), getShellEnv()])
@@ -511,7 +515,8 @@ export class AgentSession {
       ownPermissions: definition.ownPermissions,
     }
     this.startedWith = permissions
-    const meta = sessionMeta(definition, permissions)
+    this.withoutCheck = withoutCheck
+    const meta = sessionMeta(definition, permissions, withoutCheck)
     const spec = await spawnSpec(definition, shellEnv)
     if (this.disposed) throw new Error('Agent was stopped')
     // The user sees the app in Gui's preview, so dev servers and tools the agent starts
@@ -838,6 +843,11 @@ export class AgentSession {
    */
   get ownPermissions(): boolean {
     return ownPermissions(this.declared, this.offered)
+  }
+
+  /** Claude plans in a session where it asks then, for want of its safety check (sessionMeta). */
+  get plansWithoutCheck(): boolean {
+    return this.withoutCheck && selectSetting(this.configOptions, 'mode')?.value === 'plan'
   }
 
   /**

@@ -65,6 +65,7 @@ import {
   autoApproval,
   editApproval,
   isAutoApprove,
+  lacksCheck,
   requestPaths,
   SENSITIVE_PATH,
 } from './auto-approve'
@@ -2654,6 +2655,7 @@ export class ChatController extends EventEmitter<ChatEvents> {
           mcpServers,
           resumeSessionId: this.resumeSessionId,
           permissions: this.policy(),
+          withoutCheck: lacksCheck(this.root, this.meta.agentId),
         }),
         START_TIMEOUT_MS,
         `${name} didn’t start within a minute. Check that it’s installed and signed in.`,
@@ -3223,9 +3225,14 @@ export class ChatController extends EventEmitter<ChatEvents> {
    * source files inside the project, which are what Gui is for (`editApproval`).
    */
   private async autoAnswer(request: RequestPermissionRequest) {
-    if (this.meta.autoApprove) return autoApproval(request)
+    if (this.approvesAll) return autoApproval(request)
     const scope = await this.scope()
     return editApproval(request, this.meta.agentId, (path) => projectEditPath(path, scope))
+  }
+
+  /** Auto, unless Claude plans without its safety check: nothing else has looked at what it asks. */
+  private get approvesAll() {
+    return this.meta.autoApprove && !this.agent?.plansWithoutCheck
   }
 
   /** `auto`: the option Gui answers with by itself (see `autoAnswer`), or null. */
@@ -3242,7 +3249,7 @@ export class ChatController extends EventEmitter<ChatEvents> {
       return
     }
     // Auto may have come on while Ask's checks ran.
-    const answer = auto ?? (this.meta.autoApprove ? autoApproval(request) : null)
+    const answer = auto ?? (this.approvesAll ? autoApproval(request) : null)
     if (answer !== null) {
       resolve(answer)
       return

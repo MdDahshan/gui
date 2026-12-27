@@ -54,6 +54,7 @@ if (import.meta.main) {
   const write = (message: object) =>
     process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', ...message })}\n`)
   let mode = 'auto'
+  let checksPlans = true
   let refusals = 0
   let cancelled = false
   const answers = new Map<unknown, (option: string | null) => void>()
@@ -98,8 +99,8 @@ if (import.meta.main) {
     return new Promise<string | null>((resolve) => answers.set(id, resolve))
   }
   const run = async (what: string, check: boolean) => {
-    // Planning goes by the check too, as it does when Claude was in Auto before.
-    if (mode === 'auto' || mode === 'plan') {
+    // Planning goes by the check too, whatever the mode before it, unless the session turned that off.
+    if (mode === 'auto' || (mode === 'plan' && checksPlans)) {
       if (check) return log(`ran:${what}`)
       const stop = ++refusals === TOO_MANY ? 'stop_' : ''
       return denied({
@@ -161,9 +162,11 @@ if (import.meta.main) {
     if (!method) answers.get(id)?.(result?.outcome?.optionId ?? null)
     else if (method === 'initialize')
       write({ id, result: { protocolVersion: 1, agentCapabilities: {} } })
-    else if (method === 'session/new')
+    else if (method === 'session/new') {
+      const { settings } = params._meta.claudeCode.options
+      checksPlans = settings.useAutoModeDuringPlan !== false
       write({ id, result: { sessionId, configOptions: configOptions() } })
-    else if (method === 'session/prompt') void converse(id)
+    } else if (method === 'session/prompt') void converse(id)
     else if (method === 'session/set_config_option') void change(id, params.value)
     else if (method === 'session/cancel') {
       log('cancel')

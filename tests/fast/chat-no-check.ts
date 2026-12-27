@@ -249,6 +249,38 @@ try {
     assert.deepEqual([mode(chat), lines(turn())], ['Ask', []])
   })
 
+  // A chat that starts without the check asks while Claude plans too, however often. With Auto picked
+  // again meanwhile, what it asks still waits for the user: nothing else has looked at it.
+  await withClaude(['run:build'], async (first) => {
+    await refused(first)
+    await first.over()
+    const { root } = first
+    const chat = await open(root, noVersions())
+    try {
+      const { controller, turn, over } = chat
+      await controller.setAgent('claude')
+      next(['plan', ...Array(12).fill('run:more'), 'wait:go', 'run:last', 'approve', 'run:build'])
+      controller.send('Plan it')
+      for (let i = 1; i <= 12; i++) {
+        await until('another question', () => cards(turn()).length === i)
+        await answer(chat, 'more', 'yes')
+      }
+      await until('all twelve ran', () => times('ran:more') === 12)
+      assert.equal(times('denied'), 1)
+      setAutoApprove(root, true)
+      assert.equal(mode(chat), 'Auto')
+      end('go')
+      await answer(chat, 'last', 'no')
+      await answer(chat, 'Plan', 'auto')
+      await over()
+      assert.deepEqual([turn()?.status, mode(chat)], ['done', 'Ask'])
+      assert.deepEqual(lines(turn()), [LINE, LINE])
+      assert.ok(steps().includes('left:last'))
+    } finally {
+      await chat.close()
+    }
+  })
+
   console.log('Without Claude’s safety check passed.')
 } finally {
   await cleanUp()
