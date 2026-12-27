@@ -126,6 +126,8 @@ export const MAX_SKETCH_TOTAL_POINTS = 4000
 export const MAX_REMOTE_PICKS = 50
 /** Outside agents waiting on `gui_wait_for_feedback` for one tab at once; more are turned away. */
 export const MAX_FEEDBACK_WAITERS = 16
+/** Characters in a message sent with picks to a waiting outside agent. */
+export const MAX_FEEDBACK_MESSAGE = 4000
 /** Remote origins the user has approved; the oldest give way to new ones. */
 export const MAX_TRUSTED_REMOTE_ORIGINS = 100
 

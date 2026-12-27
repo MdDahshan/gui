@@ -1453,6 +1453,20 @@ function registerIpc() {
     if (!offersChoice(tab.chatModels, provider.id, value)) return null
     return (await tab.setProvider(value)) ?? null
   })
+  handleRequest(
+    Invoke.sendFeedback,
+    {
+      authorize: (event) => tabFor(event)?.chatView.webContents === event.sender,
+      validate: (args) =>
+        args.length === 3 &&
+        isString(args[0]) &&
+        isString(args[1]) &&
+        Array.isArray(args[2]) &&
+        args[2].every(isString),
+    },
+    (event, requestId, message, pickIds) =>
+      requireTab(event).sendFeedback(requestId, message, pickIds),
+  )
   const chatRequest = {
     authorize: (event: IpcMainInvokeEvent) => !!windowFor(event),
     validate: noRequestArgs,

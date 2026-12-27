@@ -33,6 +33,7 @@ import {
 import { gui } from '../lib/api'
 import { cn } from '../lib/cn'
 import {
+  Check,
   Ellipsis,
   MessageSquare,
   PanelLeft,
@@ -55,12 +56,16 @@ import { connectShape, currentShape, subscribeShape, useShaping } from './shape'
 import {
   connectChat,
   draftHasWords,
+  FEEDBACK_SENT,
   keyedAnswer,
+  setNotice,
   useChat,
   waitingCard,
   whenPanelShown,
 } from './store'
 import { Transcript } from './transcript'
+
+const NOTICE_MS = 5000
 
 /** Fields ⌘⌫ deletes typing in. */
 const TEXT_INPUT = /^(text|search|url|email|password|tel|number)$/
@@ -101,6 +106,13 @@ export function ChatPanel() {
   useEffect(() => connectChat(), [])
   useEffect(() => connectShape(), [])
   useEffect(() => answerPermissionKeys(), [])
+  // Sending the last pick can fold the composer into the bubble while the notice is visible.
+  const notice = useChat((s) => s.notice)
+  useEffect(() => {
+    if (!notice) return
+    const timer = setTimeout(() => setNotice(null), NOTICE_MS)
+    return () => clearTimeout(timer)
+  }, [notice])
   const shaping = useShaping()
   const meta = useChat((s) => s.meta)
   const turnIds = useChat((s) => s.turnIds)
@@ -472,6 +484,7 @@ function FloatingPanel({
               ? () => gui.expandChat()
               : undefined
           }
+          fromTop={float.collapsed && top}
         />
       </div>
       {/* The hairline along the moving edge, rounded into the corners like the card's own. */}
@@ -847,6 +860,7 @@ const BUBBLE_DRAG_SLOP = 5
  */
 function ChatBubble({ running, picking }: { running: boolean; picking: boolean }) {
   const statusId = useId()
+  const sent = useChat((s) => s.notice === FEEDBACK_SENT)
   // A permission card in the running turn; it shows once the panel is back.
   const waiting = useChat((s) => waitingCard(s.turns) !== null)
   /** A drag just ended: ignore the pointer click that follows pointerup so the bubble stays closed. */
@@ -898,7 +912,7 @@ function ChatBubble({ running, picking }: { running: boolean; picking: boolean }
         type="button"
         aria-label="Show chat"
         aria-describedby={statusId}
-        title={picking ? 'Show chat (exits design mode)' : 'Show chat'}
+        title={sent ? FEEDBACK_SENT : picking ? 'Show chat (exits design mode)' : 'Show chat'}
         onPointerDown={onPointerDown}
         onClick={onClick}
         onKeyDown={onKeyDown}
@@ -909,7 +923,9 @@ function ChatBubble({ running, picking }: { running: boolean; picking: boolean }
       >
         {/* 16px: a control's 14px icon looks lost in the 44px bubble */}
         <span className="transition-opacity group-active:opacity-70 group-active:transition-none">
-          {running ? (
+          {sent ? (
+            <Check className="size-4" aria-hidden="true" />
+          ) : running ? (
             <Spinner size="md" />
           ) : (
             <MessageSquare className="size-4" aria-hidden="true" />
@@ -924,7 +940,7 @@ function ChatBubble({ running, picking }: { running: boolean; picking: boolean }
         )}
       </button>
       <span id={statusId} hidden>
-        {status}
+        {sent && FEEDBACK_SENT} {status}
         {picking && 'Exits design mode.'}
       </span>
     </>

@@ -1539,6 +1539,8 @@ export interface ChatMeta {
   commands: AgentCommand[]
   /** What the user picked for the next message, in the order they picked it */
   selection: Picked[]
+  /** The outside feedback request this composer can answer; null: several wait, so none can. */
+  feedbackRequest?: string | null
   /** Why the last element pick failed, shown until the next pick */
   selectionError: string | null
   /** The user is picking an element in the preview (the composer's Select is on) */

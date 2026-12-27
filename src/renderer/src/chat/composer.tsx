@@ -8,6 +8,7 @@ import {
   useRef,
   useState,
 } from 'react'
+import { MAX_FEEDBACK_MESSAGE } from '../../../shared/bounded'
 import { withFileNames } from '../../../shared/file-links'
 import { turnName } from '../../../shared/reply-text'
 import { matchesShortcut, shortcutText } from '../../../shared/shortcuts'
@@ -26,6 +27,7 @@ import {
   Paperclip,
   Reply,
   Square,
+  SquareTerminal,
   TriangleAlert,
   X,
 } from '../lib/icons'
@@ -56,10 +58,12 @@ import {
   attachFiles,
   dismissProblems,
   draftHasWords,
+  FEEDBACK_SENT,
   noteSend,
   removeAttachments,
   removeRecordings,
   replaceDraftText,
+  sendFeedback,
   setFollowUp,
   setNotice,
   settleSend,
@@ -67,8 +71,6 @@ import {
 } from './store'
 import { NOTE_INSET } from './turn-view'
 import { variationsKey } from './variations-keys'
-
-const NOTICE_MS = 5000
 
 const hasFiles = (event: DragEvent) => event.dataTransfer.types.includes('Files')
 
@@ -129,6 +131,11 @@ interface ComposerProps {
    */
   onShowConversation?: () => void
   /**
+   * It's alone in a top corner, so it grows down: a terminal's line, which comes by itself, goes
+   * under the message box rather than push down what's being typed.
+   */
+  fromTop?: boolean
+  /**
    * Floating, the room around the message box (its padding and the gaps between its lines)
    * drags the panel, as the header does: all there is to hold while it's the box alone.
    */
@@ -141,6 +148,7 @@ export function Composer({
   formRef,
   maxHeight,
   onShowConversation,
+  fromTop,
   onGrab,
 }: ComposerProps) {
   // The draft lives in the store: docking and floating remount this component.
@@ -184,11 +192,6 @@ export function Composer({
   useEffect(() => {
     if (followUpId) input.current?.focus({ preventScroll: true })
   }, [followUpId])
-  useEffect(() => {
-    if (!notice) return
-    const timer = setTimeout(() => setNotice(null), NOTICE_MS)
-    return () => clearTimeout(timer)
-  }, [notice])
 
   // A narrated clip goes out with what was said, once it's transcribed (a second or two).
   const transcribing = recordings.some((clip) => clip.narration?.status === 'transcribing')
@@ -262,6 +265,44 @@ export function Composer({
     }
   }
 
+  // A terminal waits for what's picked. Enter and the usual Send still go to Gui.
+  const feedback =
+    meta.feedbackRequest !== undefined && meta.selection.length ? serializeDraft(draft.doc) : null
+  /** What that route can't carry: it takes picks and a message only. */
+  const terminalCantTake =
+    attachments.length || pending || feedback?.order.image.length
+      ? 'pictures'
+      : recordings.length
+        ? 'recordings'
+        : feedback?.order.file.length
+          ? 'files'
+          : followUp
+            ? 'follow-ups'
+            : null
+  /** Why Send to terminal is off, in the words after its name */
+  const terminalOff =
+    meta.feedbackRequest === null
+      ? 'is off while several are waiting'
+      : terminalCantTake
+        ? `can’t take ${terminalCantTake}`
+        : feedback && feedback.text.length > MAX_FEEDBACK_MESSAGE
+          ? `takes up to ${MAX_FEEDBACK_MESSAGE} characters`
+          : null
+  const sendToTerminal = async () => {
+    if (!meta.feedbackRequest || sending.current) return
+    sending.current = true
+    // The line goes once it's sent, and would take the keyboard with it.
+    input.current?.focus({ preventScroll: true })
+    try {
+      const sent = await sendFeedback(meta.feedbackRequest, draft)
+      setNotice(sent ? FEEDBACK_SENT : 'Couldn’t reach the terminal. Your message is still here.')
+    } catch {
+      setNotice('Couldn’t confirm delivery. Check your terminal before sending again.')
+    } finally {
+      sending.current = false
+    }
+  }
+
   const commands = useCommandMenu({
     text,
     caret: caretOffset(draft),
@@ -330,6 +371,26 @@ export function Composer({
           </Line>
         )}
         <QueuedMessages meta={meta} running={running} />
+        {feedback && (
+          <div className={cn(fromTop && 'order-last')}>
+            <Line tone="info" icon={SquareTerminal}>
+              {terminalOff ? (
+                `Send to terminal ${terminalOff}.`
+              ) : (
+                <>
+                  <TextButton
+                    key={meta.feedbackRequest}
+                    disabled={!feedback.text}
+                    onClick={() => void sendToTerminal()}
+                  >
+                    Send to terminal
+                  </TextButton>{' '}
+                  Replies appear there.
+                </>
+              )}
+            </Line>
+          </div>
+        )}
         {meta.selectionError && (
           <Line tone="error" role="alert">
             {meta.selectionError}

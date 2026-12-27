@@ -775,6 +775,10 @@ export class ChatController extends EventEmitter<ChatEvents> {
     }
   }
 
+  setFeedbackRequest(feedbackRequest: string | null | undefined) {
+    if (feedbackRequest !== this.meta.feedbackRequest) this.patchMeta({ feedbackRequest })
+  }
+
   setSelection(selection: Picked[]) {
     this.patchMeta({ selection, selectionError: null })
   }

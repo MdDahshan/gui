@@ -12,10 +12,12 @@ let keepUnsentCalls = 0
 let draftsTyped = 0
 /** Where each file is on disk; one that isn't there has no path. */
 const filePaths = new Map<File, string>()
+let acceptFeedback = false
 const gui = new Proxy(
   {},
   {
     get(_target, name: string) {
+      if (name === 'sendFeedback') return async () => acceptFeedback
       if (name === 'getChat')
         return () =>
           new Promise<ChatSnapshot>((resolve, reject) => requests.push({ resolve, reject }))
@@ -316,7 +318,7 @@ say('onRecordingUpdate', { id: 'clip', narration: { status: 'done', text: 'other
 assert.equal(serializeDraft(useChat.getState().draft.doc).text, '[Image 1] make it blue')
 // The page loads again (it froze or crashed): the message is as it was, its pick, picture and
 // clip in place.
-const { applyDraft, noteSend, setFollowUp, settleSend } = await import(
+const { applyDraft, noteSend, sendFeedback, setFollowUp, settleSend } = await import(
   '../../src/renderer/src/chat/store'
 )
 const { createDraft, draftText } = await import('../../src/renderer/src/chat/draft')
@@ -354,6 +356,22 @@ update()
 requests.shift()?.resolve({ meta, turns: [], revisions: {}, unsent: { draft: unsent.draft } })
 await new Promise((resolve) => setTimeout(resolve, 10))
 assert.equal(message().text, '')
+
+// A rejected terminal send keeps the draft, as does typing while a successful one is in flight.
+emit('onChatMeta', picked)
+await Promise.resolve()
+applyDraft(useChat.getState().draft.tr.insertText('smaller'))
+const beforeSend = useChat.getState().draft
+assert.equal(await sendFeedback('expired', beforeSend), false)
+assert.equal(message().text, '[Selection 1] smaller')
+acceptFeedback = true
+const sendingFeedback = sendFeedback('waiting', beforeSend)
+applyDraft(useChat.getState().draft.tr.insertText(' please'))
+emit('onChatMeta', meta)
+assert.equal(await sendingFeedback, true)
+await Promise.resolve()
+assert.equal(message().text, 'smaller please')
+useChat.setState({ draft: createDraft() })
 
 // Stopping a reply restores its prompt text into an empty composer without orphan pick/image refs,
 // never overwrites an existing draft or follow-up, and ignores turns Gui cancelled on its own.

@@ -2,6 +2,8 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { join } from 'node:path'
+import { Client } from '@modelcontextprotocol/sdk/client/index.js'
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import type { Locator, Page } from '@playwright/test'
 import { type AgentId, CUSTOM_AGENT_PREFIX, isRegion, type Picked } from '../src/shared/types'
 import { electronExecutable, waitFor } from './helpers/env'
@@ -277,4 +279,186 @@ test('an agent outside Gui waiting for feedback gets Return from a pick note, an
   await expect(inputOf(overlay)).toHaveCount(0)
   expect(await turnCount(session)).toBe(turns)
   expect(await selecting(session)).toBe(true)
+})
+
+test('the composer sends picks to a waiting terminal only on an explicit click', async ({
+  launch,
+}) => {
+  const port = await freePort()
+  const session = await launch({
+    fixture: 'vite',
+    env: { GUI_E2E_OUTSIDE_MCP_PORT: String(port) },
+  })
+  await useStandIn(session)
+  await session.waitForPreview()
+  const token = await letOtherAgentsIn(session, port)
+  const turns = await turnCount(session)
+  const composer = session.chat.locator('[data-composer]')
+  const terminal = session.chat.getByRole('button', { name: 'Send to terminal' })
+  await session.startPicking()
+  await session.overlayGesture(centerOf(await session.viewBox('h1')))
+  await expect(composer.locator('[data-piece="pick"]')).toHaveCount(1)
+  await composer.pressSequentially('make it smaller')
+  await expect(terminal).toHaveCount(0)
+
+  const first = callTool(port, token, 'gui_wait_for_feedback', { timeoutSeconds: 2 })
+  await expect(terminal).toBeEnabled()
+  const {
+    feedbackRequest,
+    selection: [pick],
+  } = (await session.chatSnapshot()).meta
+  expect((await first).text).toContain('No feedback sent')
+  await expect(terminal).toHaveCount(0)
+  await expect(composer).toContainText('make it smaller')
+
+  const waiting = callTool(port, token, 'gui_wait_for_feedback', { timeoutSeconds: 30 })
+  await expect(terminal).toBeEnabled()
+  // A delayed click from the expired request must not answer the new one.
+  if (!feedbackRequest) throw new Error('Expected a live feedback request')
+  const accepted = await session.chat.evaluate(
+    ([requestId, pickId]) => window.gui.sendFeedback(requestId, 'stale', [pickId]),
+    [feedbackRequest, pick.id],
+  )
+  expect(accepted).toBe(false)
+  await terminal.click()
+  const feedback = await waiting
+  expect(feedback.isError).toBe(false)
+  expect(feedback.text).toContain(`Pick ID: ${pick.id}`)
+  expect(feedback.text).toContain('Message from the user: [Selection 1] make it smaller')
+  expect(feedback.text).toContain('Element: <h1>')
+  await waitFor(async () => (await selection(session)).length === 0, 'the pick delivered')
+  const bubble = session.chat.getByRole('button', { name: 'Show chat' })
+  await expect(bubble).toHaveAccessibleDescription(/Sent to the terminal/)
+  await expect(terminal).toHaveCount(0)
+  expect(await turnCount(session)).toBe(turns)
+
+  // Even with a listener, the normal shortcut still starts a turn in Gui.
+  await session.overlayGesture(centerOf(await session.viewBox('button.counter')))
+  await expect(composer.locator('[data-piece="pick"]')).toHaveCount(1)
+  const other = callTool(port, token, 'gui_wait_for_feedback', { timeoutSeconds: 3 })
+  await composer.pressSequentially('make it blue')
+  await expect(terminal).toBeEnabled()
+  await composer.press('Enter')
+  const { turn } = await session.waitForTurn(turns)
+  expect(turn.prompt).toBe('[Selection 1] make it blue')
+  expect((await other).text).toContain('No feedback sent')
+})
+
+/** A 1x1 red PNG. */
+const PNG = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC',
+  'base64',
+)
+
+/** What in the chat has the keyboard: the message box, or a button by its name. */
+const focused = (session: GuiSession) =>
+  session.chat.evaluate(() => {
+    const el = document.activeElement
+    return el?.closest('[data-composer]') ? 'message box' : (el?.getAttribute('aria-label') ?? '')
+  })
+
+test('with a terminal waiting, its line stays while it can’t be used and says why', async ({
+  launch,
+}) => {
+  const port = await freePort()
+  const session = await launch({
+    fixture: 'vite',
+    prefs: { chatSidebar: true },
+    env: { GUI_E2E_OUTSIDE_MCP_PORT: String(port) },
+  })
+  await useStandIn(session)
+  await session.waitForPreview()
+  const token = await letOtherAgentsIn(session, port)
+  const { chat } = session
+  const composer = chat.locator('[data-composer]')
+  const terminal = chat.getByRole('button', { name: 'Send to terminal' })
+  const anyLine = chat.getByText('Send to terminal')
+  await session.startPicking()
+  await session.overlayGesture(centerOf(await session.viewBox('h1')))
+  await expect(composer.locator('[data-piece="pick"]')).toHaveCount(1)
+  await composer.pressSequentially('make it smaller')
+
+  // Most terminal agents call Gui with this library: when a call takes them too long, they say so
+  // and leave the connection open.
+  const client = new Client({ name: 'terminal', version: '1' })
+  await client.connect(
+    new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${port}/mcp`), {
+      requestInit: { headers: { authorization: `Bearer ${token}` } },
+    }),
+  )
+  const gaveUp = client
+    .callTool({ name: 'gui_wait_for_feedback', arguments: { timeoutSeconds: 60 } }, undefined, {
+      timeout: 2000,
+    })
+    .then(
+      () => 'answered',
+      () => 'gave up',
+    )
+  await expect(terminal).toBeEnabled()
+  expect(await gaveUp).toBe('gave up')
+  await expect(anyLine).toHaveCount(0)
+  await expect(composer).toContainText('make it smaller')
+
+  const waiting = callTool(port, token, 'gui_wait_for_feedback', { timeoutSeconds: 60 })
+  await expect(terminal).toBeEnabled()
+  const picture = join(session.fixture.base, 'ref.png')
+  writeFileSync(picture, PNG)
+  await chat.locator('input[type="file"]').setInputFiles(picture)
+  await expect(chat.getByText('Send to terminal can’t take pictures.')).toBeVisible()
+  await expect(terminal).toHaveCount(0)
+  await chat.getByRole('button', { name: 'Remove ref.png' }).click()
+  await expect(terminal).toBeEnabled()
+
+  const second = callTool(port, token, 'gui_wait_for_feedback', { timeoutSeconds: 2 })
+  await expect(chat.getByText('Send to terminal is off while several are waiting.')).toBeVisible()
+  await expect(terminal).toHaveCount(0)
+  await second
+  await expect(terminal).toBeEnabled()
+
+  // The line that had the keyboard goes: it's back in the message box.
+  await terminal.click()
+  expect((await waiting).text).toContain('Message from the user: [Selection 1] make it smaller')
+  await expect(chat.getByRole('status').getByText('Sent to the terminal.')).toBeVisible()
+  await expect(anyLine).toHaveCount(0)
+  expect(await focused(session)).toBe('message box')
+})
+
+test('in a top corner a terminal’s line comes under the message box, which stays where it is', async ({
+  launch,
+}) => {
+  const port = await freePort()
+  const session = await launch({
+    fixture: 'vite',
+    prefs: { chatSidebar: false, chatCorner: { x: 'right', y: 'top' } },
+    env: { GUI_E2E_OUTSIDE_MCP_PORT: String(port) },
+  })
+  await useStandIn(session)
+  await session.waitForPreview()
+  const token = await letOtherAgentsIn(session, port)
+  const composer = session.chat.locator('[data-composer]')
+  const terminal = session.chat.getByRole('button', { name: 'Send to terminal' })
+  await session.startPicking()
+  await session.overlayGesture(centerOf(await session.viewBox('h1')))
+  await expect(composer.locator('[data-piece="pick"]')).toHaveCount(1)
+  await composer.pressSequentially('make it smaller')
+  /** Where the message box is, once the chat has stopped moving. */
+  const top = async () => {
+    let last: number | undefined
+    return waitFor(async () => {
+      const y = (await composer.boundingBox())?.y
+      const still = y !== undefined && y === last
+      last = y
+      await new Promise((resolve) => setTimeout(resolve, 100))
+      return still ? y : undefined
+    }, 'the message box at rest')
+  }
+  const before = await top()
+
+  const waiting = callTool(port, token, 'gui_wait_for_feedback', { timeoutSeconds: 60 })
+  await expect(terminal).toBeEnabled()
+  expect(await top()).toBe(before)
+  await terminal.click()
+  await waiting
+  // The chat folds into its bubble, which has the keyboard as after any message.
+  await expect.poll(() => focused(session)).toMatch(/Show chat/)
 })

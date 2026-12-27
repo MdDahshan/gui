@@ -43,6 +43,7 @@ export interface AllIpcRequests {
   [Invoke.chatSetUpAgent]: Contract<'setUpChatAgent'>
   [Invoke.loadCommands]: Contract<'loadCommands'>
   [Invoke.setProvider]: Contract<'setProvider'>
+  [Invoke.sendFeedback]: Contract<'sendFeedback'>
   [Invoke.listChats]: Contract<'listChats'>
   [Invoke.openChat]: Contract<'openChat'>
   [Invoke.renameChat]: Contract<'renameChat'>
@@ -94,6 +95,7 @@ export interface IpcRequests {
   [Invoke.githubDisconnect]: Contract<'disconnectGitHub'>
   [Invoke.githubManage]: Contract<'manageGitHub'>
   [Invoke.githubClone]: Contract<'cloneGitHub'>
+  [Invoke.sendFeedback]: Contract<'sendFeedback'>
   [Invoke.listChats]: Contract<'listChats'>
   [Invoke.openChat]: Contract<'openChat'>
   [Invoke.renameChat]: Contract<'renameChat'>

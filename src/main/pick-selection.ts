@@ -131,6 +131,14 @@ export class FeedbackTracker {
     return seq
   }
 
+  /** Takes back a submission no agent got, so no later call replays it. */
+  retract(seq: number) {
+    const entry = this.history.find((each) => each.seq === seq)
+    if (!entry) return
+    this.history = this.history.filter((each) => each !== entry)
+    for (const pick of entry.picks) this.submitted.delete(pick.id)
+  }
+
   /** Returns all picks submitted strictly after `since`, merged in order, with the latest cursor. */
   since(cursor: number, now = Date.now()): { picks: Picked[]; cursor: number } {
     this.prune(now)

@@ -242,6 +242,8 @@ const api: GuiApi = {
   arrangeSelection: (order, dropped) => legacyInvoke(Invoke.arrangeSelection, order, dropped),
   redo: () => legacyInvoke(Invoke.redo),
   newSession: send(Send.newSession),
+  sendFeedback: (requestId, message, pickIds) =>
+    request(Invoke.sendFeedback, requestId, message, pickIds),
   listChats: () => request(Invoke.listChats),
   openChat: (id) => request(Invoke.openChat, id),
   renameChat: (id, title) => request(Invoke.renameChat, id, title),

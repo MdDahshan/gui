@@ -3,7 +3,7 @@ import { timingSafeEqual } from 'node:crypto'
 import { createServer, type IncomingMessage, type Server } from 'node:http'
 import { hostname } from 'node:os'
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
-import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js'
+import type { CallToolResult, RequestId } from '@modelcontextprotocol/sdk/types.js'
 import { z } from 'zod'
 import { outsideMcpUrl, outsideSetup } from '../shared/outside-setup'
 import { IS_MAC } from '../shared/platform'
@@ -34,6 +34,18 @@ import { parseRemotePreviewUrl } from './remote-url'
 /** Where other agents reach Gui: fixed, so the setup the user copies keeps working. */
 export const OUTSIDE_MCP_PORT = 29_417
 export const OUTSIDE_MCP_PATH = '/mcp'
+
+/**
+ * How long after an answer went out its client can still say it had stopped waiting: it may have
+ * given up just before, with the word on its way (over Tailscale, a while).
+ */
+const CANCEL_GRACE_MS = 250
+
+/** A client no longer waits for a call. The SDK's own schema comes with the SDK, loaded late. */
+const CANCELLED = z.object({
+  method: z.literal('notifications/cancelled'),
+  params: z.object({ requestId: z.union([z.string(), z.number()]).optional() }),
+})
 
 /** Says which project or canvas the calls go to, for the agent to find its way first. */
 export const STATUS_TOOL = 'gui_status'
@@ -143,13 +155,17 @@ export interface OutsideTarget {
   selectionCount?: () => number
   /** Resolves (checks off and clears) matching Design-mode picks (or all when `ids` is omitted). */
   resolvePicks?: (ids?: readonly string[], note?: string) => { resolved: number; remaining: number }
-  /** Waits until the user submits Design-mode picks/notes (or timeout/abort). */
+  /**
+   * Waits until the user submits Design-mode picks/notes (or timeout/abort). `answered` says
+   * whether the agent got what this resolved with: what the user sent stays theirs until then.
+   */
   waitForFeedback?: (
     signal: AbortSignal,
     timeoutMs: number,
     since?: number,
+    answered?: Promise<boolean>,
   ) => Promise<
-    | { status: 'submitted'; picks: Picked[]; cursor?: number }
+    | { status: 'submitted'; picks: Picked[]; cursor?: number; message?: string }
     | { status: 'timeout'; cursor?: number }
   >
   backends: Pick<McpBackends, 'tools' | 'recordings' | 'board' | 'onActivity'>
@@ -446,18 +462,25 @@ export interface OutsideBuildContext {
   remoteRequest?: boolean
   /** Aborts if the HTTP caller disconnects before the tool call completes */
   requestSignal?: AbortSignal
+  /**
+   * A call waits for the user: until its answer is with the client, the client can cancel it.
+   * Resolves with whether the answer got there.
+   */
+  waiting?: (requestId: RequestId) => Promise<boolean>
+  /** The client no longer waits for a call it made in an earlier request. */
+  onCancelled?: (requestId: RequestId) => void
   opener: OutsideOpener
 }
 
-function formatSelection(selection: Picked[], cursor?: number): CallToolResult {
-  // No message names the picks here (named: false), and the agent sees images.
+function formatSelection(selection: Picked[], cursor?: number, message?: string): CallToolResult {
+  // The composer names picks in its message. A toolbar submission has only the picks.
   // describeSelection gives only text and images; ACP's blocks aren't MCP's type.
   const idLine =
     selection.length === 1
       ? `Pick ID: ${selection[0].id}`
       : `Pick IDs: ${selection.map((pick, i) => `[Selection ${i + 1}] ${pick.id}`).join(', ')}`
   const header = cursor !== undefined ? `${idLine}\nCursor: ${cursor}` : idLine
-  const content = describeSelection(selection, false, true).flatMap<
+  const content = describeSelection(selection, !!message, true).flatMap<
     CallToolResult['content'][number]
   >((block) =>
     block.type === 'text'
@@ -466,6 +489,7 @@ function formatSelection(selection: Picked[], cursor?: number): CallToolResult {
         ? [{ type: 'image' as const, data: block.data, mimeType: block.mimeType }]
         : [],
   )
+  if (message) content.unshift({ type: 'text', text: `Message from the user: ${message}` })
   return { content: [{ type: 'text' as const, text: header }, ...content] }
 }
 
@@ -487,6 +511,10 @@ export function buildOutsideServer({ McpServer }: Sdk, context: OutsideBuildCont
     }
     return context.target()
   }
+  // Each request has a server of its own, so the SDK's handler never knows the call meant.
+  server.server.setNotificationHandler(CANCELLED, ({ params }) => {
+    if (params.requestId !== undefined) context.onCancelled?.(params.requestId)
+  })
   const tools = allowlisted(server, resolveTarget, context.requestSignal)
   const readOnly = { readOnlyHint: true, idempotentHint: true, openWorldHint: false }
   tools.registerTool(
@@ -837,7 +865,7 @@ export function buildOutsideServer({ McpServer }: Sdk, context: OutsideBuildCont
     {
       title: 'Wait for the user to send Design-mode feedback',
       description:
-        'Wait for the user to submit Design-mode picks/notes (Enter/Send), returning picks, Pick IDs, screenshots, and a monotonic `Cursor`. Pass `since` (last Cursor) to drain queued bursts immediately. Defaults to 50s; call in a loop to keep listening.',
+        'Wait for the user to submit Design-mode picks/notes (Enter/Send), returning picks, any accompanying message, Pick IDs, screenshots, and a monotonic `Cursor`. Pass `since` (last Cursor) to drain queued bursts immediately. Defaults to 50s; call in a loop to keep listening.',
       inputSchema: {
         timeoutSeconds: z
           .number()
@@ -855,12 +883,16 @@ export function buildOutsideServer({ McpServer }: Sdk, context: OutsideBuildCont
       },
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
     },
-    async ({ timeoutSeconds, since }: { timeoutSeconds?: number; since?: number }) => {
+    async (
+      { timeoutSeconds, since }: { timeoutSeconds?: number; since?: number },
+      { requestId }: { requestId: RequestId },
+    ) => {
       const current = callTarget.getStore()
       const wait = current?.target.waitForFeedback
       if (!current || !wait) return failure(NOTHING_OPEN)
       const seconds = timeoutSeconds ?? 50
-      const result = await wait(current.signal, seconds * 1000, since)
+      const answered = context.waiting?.(requestId)
+      const result = await wait(current.signal, seconds * 1000, since, answered)
       if (result.status === 'timeout') {
         const cursorHint = result.cursor !== undefined ? ` (Cursor: ${result.cursor})` : ''
         return text(
@@ -868,7 +900,7 @@ export function buildOutsideServer({ McpServer }: Sdk, context: OutsideBuildCont
         )
       }
       if (!result.picks.length) return text(NOTHING_PICKED)
-      return formatSelection(result.picks, result.cursor)
+      return formatSelection(result.picks, result.cursor, result.message)
     },
   )
   // Project descriptions (a canvas's tools say where they differ); never one that loads a website.
@@ -971,6 +1003,13 @@ export async function startOutsideMcpServer(
   let boundPort = port
   /** Calls not yet answered */
   const answering = new Map<AbortController, IncomingMessage['socket']>()
+  /**
+   * The calls waiting for the user. A cancel comes in a request of its own and names only its
+   * client's number for the call, which two clients can share: it ends every wait with that
+   * number, as an agent whose wait ends early asks again, and one that goes on after its client
+   * left takes the user's message with it.
+   */
+  const waits = new Set<{ requestId: RequestId; request: AbortController }>()
   const http: Server = createServer((req, res) => {
     if (!options.enabled()) {
       res.writeHead(403).end()
@@ -1074,6 +1113,26 @@ export async function startOutsideMcpServer(
       socket.off('close', abortIfOpen)
       abortIfOpen()
     })
+    const waiting = async (requestId: RequestId) => {
+      const wait = { requestId, request: requestAbort }
+      waits.add(wait)
+      let onSocketClose = (_failed: boolean) => {}
+      const answered = await new Promise<boolean>((resolve) => {
+        requestAbort.signal.addEventListener('abort', () => resolve(false), { once: true })
+        res.once('finish', () => setTimeout(resolve, CANCEL_GRACE_MS, true))
+        res.once('close', () => {
+          if (!res.writableFinished) resolve(false)
+        })
+        // Killed before it read the answer; one that has read it may close as it likes.
+        onSocketClose = (failed) => {
+          if (failed) resolve(false)
+        }
+        socket.once('close', onSocketClose)
+      })
+      socket.off('close', onSocketClose)
+      waits.delete(wait)
+      return answered
+    }
     answerMcp(
       req,
       res,
@@ -1089,6 +1148,10 @@ export async function startOutsideMcpServer(
           tailscaleIps: options.tailscaleIps,
           remoteRequest,
           requestSignal: requestAbort.signal,
+          waiting,
+          onCancelled: (requestId) => {
+            for (const wait of waits) if (wait.requestId === requestId) wait.request.abort()
+          },
           opener: options.opener,
         }),
       allowedHosts,

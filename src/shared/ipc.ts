@@ -83,6 +83,7 @@ export const Invoke = {
   githubClone: 'github:clone',
   newProject: 'project:new',
   send: 'chat:send',
+  sendFeedback: 'chat:sendFeedback',
   sendPageComment: 'pick:send-comment',
   restoreTurn: 'chat:restore',
   copyReply: 'chat:copy-reply',
@@ -892,6 +893,8 @@ export interface GuiApi {
     followUp?: string | null,
     steer?: boolean,
   ): Promise<boolean>
+  /** Sends the message and named picks only to this live outside request. */
+  sendFeedback(requestId: string, message: string, pickIds: string[]): Promise<boolean>
   /** Drops a queued message */
   removeQueued(id: string): void
   /** Drops every queued message */
