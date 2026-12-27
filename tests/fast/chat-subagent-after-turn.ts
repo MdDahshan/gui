@@ -96,6 +96,16 @@ try {
     assert.equal(alive(pid), true, 'the agent was ended')
   })
 
+  // One that only started as the agent was told to stop is told too.
+  await scene({ subagent: { busy: true, late: true } }, async ({ controller, helper, over }) => {
+    controller.send('Do it with a helper')
+    await until('the agent works', () => steps().includes('prompt'))
+    await controller.cancel()
+    await over()
+    assert.equal(helper()?.status, 'stopped')
+    assert.deepEqual(steps().slice(-3), ['cancel:helper', 'end:helper', 'after'])
+  })
+
   // So does its own stop button; the message is then done.
   await scene({ subagent: {} }, async ({ controller, turn, helper, answered, over }) => {
     await answered()

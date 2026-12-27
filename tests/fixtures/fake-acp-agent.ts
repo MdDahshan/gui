@@ -36,6 +36,8 @@ export interface FakePlan {
     quiet?: boolean
     /** The agent works too, and only answers once it's cancelled: before the helper has ended */
     busy?: boolean
+    /** With `busy`: it only starts as the agent is cancelled, and goes on until it is too */
+    late?: boolean
     /** How long it takes to end once it's cancelled */
     endMs?: number
     /** Codex itself crashes when the test ends its work, and its adapter loses sight of it */
@@ -358,13 +360,20 @@ if (import.meta.main) {
         continue
       }
       const { subagent } = plan
-      if (subagent)
-        report(params.sessionId, 'helper', subagent.quiet ? undefined : { state: 'running' })
+      const late = subagent?.late
+      const start = () =>
+        report(params.sessionId, 'helper', subagent?.quiet ? undefined : { state: 'running' })
+      if (subagent && !late) start()
       const answer = (stopReason: string) => write({ id, result: { stopReason } })
       if (plan.fails) write({ id, error: { code: -32603, message: 'It broke' } })
-      else if (subagent?.busy) cancels.set(params.sessionId, () => answer('cancelled'))
+      else if (subagent?.busy)
+        cancels.set(params.sessionId, () => {
+          if (late) start()
+          answer('cancelled')
+          if (late) void help(params.sessionId, subagent)
+        })
       else answer('end_turn')
-      if (subagent) void help(params.sessionId, subagent)
+      if (subagent && !late) void help(params.sessionId, subagent)
     } else if (method === '_session/steering') {
       log('steer')
       const answer = () => write({ id, result: { outcome: 'promptRequired' } })

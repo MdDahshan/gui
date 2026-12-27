@@ -3218,6 +3218,11 @@ export class ChatController extends EventEmitter<ChatEvents> {
       else record.atWork.delete(item.id)
       if (record.atWork.size === 0) record.allDone?.(lost)
     }
+    // It started as Stop went out, which only reached the ones there were: it would go on by itself.
+    const reachable = patch.status !== undefined || patch.canStop
+    if (record.cancelRequested && reachable && item.canStop && isWorking(item)) {
+      void this.agent?.cancelSubagent(item.id).catch(() => undefined)
+    }
     this.syncKeepAwake()
   }
 
