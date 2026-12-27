@@ -1,4 +1,4 @@
-import { THIS_COMPUTER_SENTENCE } from '../shared/platform'
+import { THIS_COMPUTER, THIS_COMPUTER_SENTENCE } from '../shared/platform'
 import type { PreviewError } from '../shared/types'
 
 /** `localhost:5173` for a web address; the whole address otherwise. */
@@ -13,9 +13,10 @@ function where(url: string) {
 
 /**
  * A page that didn't load, in plain words. Chromium's code (`ERR_CONNECTION_REFUSED`) and
- * the address stay in `detail`, behind Details.
+ * the address stay in `detail`, behind Details. `named`: the user's own app, at a name such as
+ * myapp.test (own-names.ts).
  */
-export function loadFailure(code: string, url: string): PreviewError {
+export function loadFailure(code: string, url: string, named = false): PreviewError {
   const host = where(url)
   const detail = `${code} — ${url}`
   const say = (message: string) => ({ message, detail })
@@ -47,6 +48,13 @@ export function loadFailure(code: string, url: string): PreviewError {
     case 'ERR_FILE_NOT_FOUND':
       return say('That file doesn’t exist.')
   }
+  // Only name-guard.ts blocks anything in the preview.
+  if (code === 'ERR_BLOCKED_BY_CLIENT')
+    return say(`${host} doesn’t lead to ${THIS_COMPUTER} right now, so Gui didn’t open it.`)
+  if (named && code === 'ERR_CERT_AUTHORITY_INVALID')
+    return say(
+      `${THIS_COMPUTER_SENTENCE} doesn’t trust the certificate of ${host}. The tool that made it (such as Herd, Valet or DDEV) can add it to the ones ${THIS_COMPUTER} trusts.`,
+    )
   if (code.startsWith('ERR_CERT_') || code.startsWith('ERR_SSL_'))
     return say(`Couldn’t connect to ${host} securely.`)
   return say(`Couldn’t load ${host}.`)

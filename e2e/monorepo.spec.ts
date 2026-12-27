@@ -14,8 +14,10 @@ import { basename, join } from 'node:path'
 import { test as base, expect } from '@playwright/test'
 import { detectProject, findWorkspaceRoot } from '../src/main/project'
 import type { WindowState } from '../src/shared/types'
+import { pickIn } from './helpers/ended-page'
 import { REPO_ROOT, waitFor } from './helpers/env'
 import { FIXTURES, git } from './helpers/fixtures'
+import { namedSites, siteArgs } from './helpers/named-site'
 import { devServerPids, killAll, pidsInDirectory } from './helpers/processes'
 import { type GuiSession, launchGui } from './helpers/session'
 
@@ -43,6 +45,8 @@ interface OpenOptions {
    * for the test to open itself; by default the root opens at launch.
    */
   recent?: string
+  /** More command-line switches for the app */
+  args?: string[]
 }
 
 interface Opened {
@@ -81,7 +85,7 @@ const test = base.extend<Fixtures>({
     const copies: Copy[] = []
     const sessions: GuiSession[] = []
 
-    await use(async (name, { prepare, recent } = {}) => {
+    await use(async (name, { prepare, recent, args } = {}) => {
       const copy = copyFixture(name, prepare)
       copies.push(copy)
       // Trust the project root, which is what the app opens even when given an app folder.
@@ -94,6 +98,7 @@ const test = base.extend<Fixtures>({
           fixture: 'vite',
           trusted: false,
           open: recent === undefined ? 'project' : 'recent',
+          args,
         },
         testInfo,
       )
@@ -396,4 +401,44 @@ test('an Astro page still says where its elements are written once the toolbar t
   expect(edit.prompt).toBe('Change this text.')
   expect(edit.textEdit).toEqual({ before: 'Gui Astro-like fixture', after: 'Changed' })
   expect(readFileSync(hero, 'utf8')).toBe(moved)
+})
+
+test('at an address of the app’s own, such as myapp.test, they’re the same', async ({ open }) => {
+  const proxy = await namedSites({ 'myapp.test': { html: '' } })
+  try {
+    for (const [fixture, picks] of [
+      ['astro-like', ['h1', 'span.label']],
+      ['svelte-like', ['h1 + p', '#panel']],
+    ] as const) {
+      const { session } = await open(fixture, { args: siteArgs(proxy) })
+      const { devServer } = await waitForPreview(session)
+      proxy.sites['myapp.test'] = { port: Number(new URL(devServer.url ?? '').port) }
+      const picked = async () => {
+        const found: unknown[] = []
+        for (const selector of picks) {
+          const { source, componentStack } = await pickIn(session, selector)
+          found.push({ source, componentStack })
+        }
+        return found
+      }
+      const usual = await picked()
+      expect(usual[0]).toMatchObject({ source: { agentEdits: true, approximate: false } })
+
+      const url = proxy.url('myapp.test')
+      await session.chrome.getByLabel('App address').fill(url)
+      await session.chrome.getByLabel('App address').press('Enter')
+      const yes = session.chrome.getByRole('main').getByRole('button', { name: 'Yes, it’s mine' })
+      await waitFor(async () => {
+        const { nameQuestion, preview } = await session.state()
+        // A click counts once the question has been there for a moment.
+        if (nameQuestion) await yes.click({ timeout: 1_000 })
+        return !nameQuestion && preview.visible && preview.url === url && !preview.loading
+      }, 'the app at its own address')
+      // A click on what's picked already takes it away.
+      await session.chat.evaluate(() => window.gui.clearSelection())
+      expect(await picked()).toEqual(usual)
+    }
+  } finally {
+    await proxy.close()
+  }
 })

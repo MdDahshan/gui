@@ -4,6 +4,7 @@ import { app } from 'electron'
 import { THIS_COMPUTER } from '../shared/platform'
 import { isAttachStartCommand, type StartCommand, type StartCommandInput } from '../shared/types'
 import { isLoopback } from './loopback'
+import { type NameLeads, nameIn, nameRefusal } from './own-names'
 import {
   type DetectedProject,
   detectProject,
@@ -98,18 +99,33 @@ export const REMOTE_PREVIEW_HINT =
   'To preview a dev server on another machine, use Gui’s remote preview (gui_open_url) instead.'
 
 /**
- * Validates a folder-mode start command preview URL (must be loopback on this computer).
+ * Validates a folder-mode start command preview URL: loopback on this computer, or a name `own`
+ * lets through (tab.ts asks the user about those before anything starts).
  * Used both when saving through Gui and before starting a server whose config was edited on disk.
  */
-export function validateStartCommandUrl(raw: string): { url: string } | { error: string } {
+export function validateStartCommandUrl(
+  raw: string,
+  own: (url: string) => boolean = () => false,
+): { url: string } | { error: string } {
   const trimmed = raw.trim()
   const withScheme = /^[a-z][\w+.-]*:\/\//i.test(trimmed) ? trimmed : `http://${trimmed}`
-  if (!isLoopback(withScheme)) {
+  if (!isLoopback(withScheme) && !own(withScheme)) {
     return {
       error: `The address must be on ${THIS_COMPUTER}, like http://localhost:3000.`,
     }
   }
   return { url: new URL(withScheme).toString() }
+}
+
+/** The address as it's saved. One with a name of its own must lead to this computer now. */
+async function savedUrl(raw: string, leads: ((url: string) => Promise<NameLeads>) | undefined) {
+  const checked = validateStartCommandUrl(raw, (url) => !!leads && nameIn(url) !== null)
+  if ('error' in checked) throw new Error(checked.error)
+  if (leads && nameIn(checked.url)) {
+    const refused = nameRefusal(checked.url, await leads(checked.url))
+    if (refused) throw new Error(refused)
+  }
+  return checked.url
 }
 
 /** Throws when `candidate` (its real path, once it exists) may hold secrets or is Gui's own. */
@@ -201,19 +217,20 @@ async function inProject(root: string, abs: string): Promise<string | null> {
 /**
  * A start command as it's saved, or an error saying what's wrong with it. The folder must
  * really be in the project (a symlink on the way could lead out of it), and the address
- * must be on this Mac: the preview only shows the user's own app.
+ * must be on this Mac: the preview only shows the user's own app. `leads` looks up a name such as
+ * myapp.test; saving one says nothing yet of whose app it is.
  */
 export async function validateStartCommand(
   root: string,
   input: StartCommandInput,
+  leads?: (url: string) => Promise<NameLeads>,
 ): Promise<StartCommand> {
   if (input.mode === 'attach') {
     const address = (input.url ?? '').trim()
     if (!address) throw new Error('Enter the address where your app is running.')
-    const checked = validateStartCommandUrl(address)
-    if ('error' in checked) throw new Error(checked.error)
+    const url = await savedUrl(address, leads)
     // It's kept as plain text, shown, and given to the agent.
-    const { username, password } = new URL(checked.url)
+    const { username, password } = new URL(url)
     if (username || password)
       throw new Error('Leave the user name and password out of the address.')
 
@@ -241,7 +258,7 @@ export async function validateStartCommand(
         logFile = abs
       }
     }
-    return { mode: 'attach', url: checked.url, logFile }
+    return { mode: 'attach', url, logFile }
   }
 
   const command = (input.command ?? '').trim()
@@ -266,11 +283,7 @@ export async function validateStartCommand(
 
   let url: string | null = null
   const address = (input.url ?? '').trim()
-  if (address) {
-    const checked = validateStartCommandUrl(address)
-    if ('error' in checked) throw new Error(checked.error)
-    url = checked.url
-  }
+  if (address) url = await savedUrl(address, leads)
   return { command, dir, url }
 }
 

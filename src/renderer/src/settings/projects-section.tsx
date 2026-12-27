@@ -20,7 +20,8 @@ function folderName(root: string) {
 }
 
 export function ProjectsSection({ settings }: { settings: SettingsState }) {
-  const { trustedProjects, trustedRemoteOrigins, startCommands, recentProjects, home } = settings
+  const { trustedProjects, ownNames, trustedRemoteOrigins, startCommands, recentProjects, home } =
+    settings
   const count = recentProjects.length
 
   return (
@@ -37,6 +38,20 @@ export function ProjectsSection({ settings }: { settings: SettingsState }) {
           )}
         </List>
       </SettingsGroup>
+
+      {/* Names on this computer such as myapp.test, which Gui asked about (main/own-names.ts). */}
+      {ownNames.length > 0 && (
+        <SettingsGroup
+          heading="App addresses"
+          description={`Addresses on ${THIS_COMPUTER} that Gui asked you about.`}
+        >
+          <List>
+            {ownNames.map((said) => (
+              <OwnNameRow key={`${said.root} ${said.name}`} said={said} home={home} />
+            ))}
+          </List>
+        </SettingsGroup>
+      )}
 
       {/* Addresses of apps running elsewhere that other agents opened here (gui_open_url). */}
       {trustedRemoteOrigins.length > 0 && (
@@ -217,6 +232,46 @@ function TrustedRow({ root, home }: { root: string; home: string }) {
       }
     >
       {revoke.error && <InlineError>{revoke.error}</InlineError>}
+    </ListItem>
+  )
+}
+
+function OwnNameRow({ said, home }: { said: SettingsState['ownNames'][number]; home: string }) {
+  const { root, name, own } = said
+  const forget = useAction()
+  const project = folderName(root)
+  return (
+    <ListItem
+      heading={
+        <span className="truncate select-text font-mono text-small" title={name}>
+          {name}
+        </span>
+      }
+      detail={
+        <span className="flex min-w-0 flex-col">
+          <span className="truncate text-caption">
+            {own ? `The app of ${project}` : `A website, not the app of ${project}`}
+          </span>
+          <PathText path={root} home={home} className="select-text text-caption text-subtle" />
+        </span>
+      }
+      trailing={
+        <Button
+          variant="ghost"
+          bleed="end"
+          aria-label={
+            own
+              ? `Revoke ${name} as the app of ${project}`
+              : `Ask again whether ${name} is the app of ${project}`
+          }
+          disabled={forget.pending}
+          onClick={() => void forget.run(() => gui.forgetName(root, name))}
+        >
+          {own ? 'Revoke' : 'Ask again'}
+        </Button>
+      }
+    >
+      {forget.error && <InlineError>{forget.error}</InlineError>}
     </ListItem>
   )
 }

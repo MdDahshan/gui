@@ -5,6 +5,7 @@ import {
   type AddressCandidate,
   findInterval,
   LATE_MS,
+  namedAddress,
   onlyWords,
   ownPath,
   type PageKind,
@@ -370,5 +371,34 @@ describe('listeners read from /proc', () => {
   test('a port filter keeps only that port, owned or not', async () => {
     const listeners = await procListeners([1, 99], { unowned: true, port: 8080, reader, self: 99 })
     expect(listeners).toEqual([{ pid: 99, host: '127.0.0.1', port: 8080 }])
+  })
+})
+
+describe('an address with a name of its own in the output', () => {
+  test('is the app’s where the tool says so', () => {
+    for (const [line, url] of [
+      ['  \u279c  APP_URL: https://myapp.test', 'https://myapp.test/'],
+      ['  \u279c  Network: https://myapp.test:5173/', 'https://myapp.test:5173/'],
+      ['  \u279c  Local:   http://myapp.test:5173/', 'http://myapp.test:5173/'],
+      [
+        'Your project can be reached at https://my-app.ddev.site https://my-app.ddev.site:8443',
+        'https://my-app.ddev.site/',
+      ],
+      ['Your project can be reached at https://my-app.ddev.site.', 'https://my-app.ddev.site/'],
+    ])
+      expect(namedAddress(line)).toBe(url)
+  })
+
+  test('is not any link a command prints, nor one that’s here or another computer’s already', () => {
+    for (const line of [
+      'Docs: https://laravel.com/docs',
+      'Update available, see https://example.com/changelog',
+      '  \u279c  Local:   http://localhost:5173/',
+      '  \u279c  Network: http://192.168.1.20:5173/',
+      'APP_URL=',
+      'MY_APP_URL: https://myapp.test',
+      'reached at https://user:secret@myapp.test',
+    ])
+      expect(namedAddress(line)).toBeNull()
   })
 })

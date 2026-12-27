@@ -206,7 +206,10 @@ export function Toolbar({ state }: { state: WindowState }) {
     sliding,
     content: `${toggled(preview)}:${pull ? pull.count : ''}`,
   })
-  const uncapturable = captureBlocked(preview, false, appUp(state), state.remote !== null)
+  // Gui's question about the app's address has the page's place (canvas.tsx NameCard).
+  const uncapturable = state.nameQuestion
+    ? 'Answer the question first'
+    : captureBlocked(preview, false, appUp(state), state.remote !== null)
   const capturable = uncapturable === null
   // Voice mode's words go into Gui's chat, which a remote preview doesn't have.
   const voiced = !state.remote

@@ -28,6 +28,8 @@ The preview never receives Gui's UI preload (`src/preload/index.ts`). Its own pr
 
 When the app Gui started stops by itself with an error, `src/main/fix-watch.ts` watches the project for the save that mends it and starts it again by the same path as Restart, so a start command that needs your yes still asks. It waits for an agent's turn to end, and its error stays on screen until the app runs. An app that writes files of its own at every start gets at most two starts for those. On Linux only the project's root and the app's folder are watched.
 
+An app can also be at a name of its own, such as `https://myapp.test` from Laravel Herd, Valet or DDEV. `ProjectNames` (`src/main/project-names.ts`, one per opening of a project) holds the names you said are this project's app and the question about one you haven't been asked about; `nameQuestion` in the state is the card on the canvas. It comes up for the address set with the start command, one typed in the address bar, one an outside agent hands over (`gui_open_url`), and one the command prints (Laravel's Vite plugin prints `APP_URL`), the last only when the app has shown no page of its own within a few seconds, and a Next.js app none at its `basePath` either (`src/main/next-base-path.ts`); a name opens at that path too. `NameGuard` (`src/main/name-guard.ts`) holds approved names to this computer for every request of the preview's session, and is the one listener for that session's `onBeforeRequest`, `onBeforeSendHeaders` and `onHeadersReceived`, with the preview's own handed to it (`GuardedPages`). At a yes, `ProjectTab.leaveName` ends the processes of the pages that must go. Code that asks whether an address is the app's takes the names as an argument; `isLoopback` itself knows nothing of them. [security.md](security.md#apps-at-a-name-of-their-own) has the rules.
+
 For plain HTML folders (`index.html` at the root with no `package.json` dev script), `src/main/static-server.ts` serves contained non-hidden files over loopback (`127.0.0.1`, strict `Host` check, streaming byte-range support) and watches for edits (`site-watch.ts`, not in hidden folders or `node_modules`) so the preview reloads in place without needing Node.js.
 
 ## Terminals
@@ -257,7 +259,7 @@ A separate window (`⌘,`) with six sections:
 - **General:** chat position (floating, left, right), sending while the agent works (Queue or Steer), notifications and sounds, deleting custom preview sizes, and keep awake.
 - **Agents:** default agent, enabling/disabling agents, installing, signing in, and custom agents (unchecked agents check when opened).
 - **Connect:** outside agents over MCP/Tailscale, the `gui` CLI and agent skill, and GitHub cloning connection.
-- **Projects:** revoking trusted projects/addresses, resetting dev server commands, and clearing recents.
+- **Projects:** revoking trusted projects/addresses, taking back answers about app addresses, resetting dev server commands, and clearing recents.
 - **Storage:** clearing chat history, undo history (checkpoints), and preview site data (open tabs keep their chat history and checkpoints).
 - **Account:** signed-in account, product-update emails, signing out, crash reports, and usage data.
 

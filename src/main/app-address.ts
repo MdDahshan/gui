@@ -1,5 +1,6 @@
 import { request as httpRequest } from 'node:http'
 import { request as httpsRequest } from 'node:https'
+import { nameIn } from './own-names'
 
 /**
  * What answers at an address, as a GET finds it (of `/`, unless a path is asked for):
@@ -106,7 +107,9 @@ function get(url: string, host: string, path: string, timeout = PROBE_TIMEOUT_MS
     method: 'GET',
     // Dev servers check the Host header (Vite's allowedHosts): the address it printed.
     headers: { host: parsed.host, accept: 'text/html,*/*;q=0.8' },
-    // A dev server's own certificate.
+    // A dev server's own certificate, or one from Herd's or mkcert's authority, which the system
+    // may trust and Node.js doesn't. Nothing of the answer is shown: the page itself is loaded by
+    // Chromium, which checks the certificate as in any browser.
     rejectUnauthorized: false,
     timeout,
   })
@@ -117,26 +120,39 @@ function get(url: string, host: string, path: string, timeout = PROBE_TIMEOUT_MS
  * what answered. Only the status and headers are read. `late` is called if that takes longer
  * than LATE_MS. After `timeout` without an answer it's `slow`.
  */
-export function probePage(
+export async function probePage(
   url: string,
   host: string,
   path = '/',
   late?: () => void,
   timeout?: number,
 ): Promise<PageKind> {
+  return (await probeAnswer(url, host, path, late, timeout)).kind
+}
+
+/** `probePage`, with the status it answered; null when it wasn't HTTP, or nothing came. */
+export function probeAnswer(
+  url: string,
+  host: string,
+  path = '/',
+  late?: () => void,
+  timeout?: number,
+): Promise<{ kind: PageKind; status: number | null }> {
   return new Promise((resolve) => {
     let settled = false
     const timer = late && setTimeout(late, LATE_MS)
+    let answered: number | null = null
     const done = (kind: PageKind) => {
       if (settled) return
       settled = true
       clearTimeout(timer)
       req.destroy()
-      resolve(kind)
+      resolve({ kind, status: answered })
     }
     const req = get(url, host, path, timeout)
     req.on('response', (res) => {
       const status = res.statusCode ?? 0
+      answered = status
       const type = String(res.headers['content-type'] ?? '').toLowerCase()
       const html = type.includes('text/html') || type.includes('application/xhtml')
       const upgrade = String(res.headers.upgrade ?? '').toLowerCase()
@@ -204,6 +220,19 @@ export function ownPath(url: string, printed: string[], local: ReadonlySet<strin
   const port = portOf(url)
   const root = printed.some((other) => portOf(other) === port && new URL(other).pathname === '/')
   return root ? null : `${pathname}${search}`
+}
+
+/**
+ * What comes before the app's own address where it has a name: Laravel's Vite plugin
+ * (`➜  APP_URL: https://myapp.test`), Vite with that name as its host (`➜  Network: `), DDEV
+ * (`Your project can be reached at `).
+ */
+const NAMED_ADDRESS = /\b(?:APP_URL:?|Local:?|Network:?|reached at)\s+(https?:\/\/[^\s'"]+)/
+
+/** The address with a name of its own that a line of output introduces as the app's, if any. */
+export function namedAddress(line: string): string | null {
+  const found = NAMED_ADDRESS.exec(line)?.[1]?.replace(/[).,;\]]+$/, '')
+  return found && nameIn(found) ? new URL(found).toString() : null
 }
 
 /** The explicit port, or the protocol's default. */

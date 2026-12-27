@@ -133,6 +133,8 @@ const api: GuiApi = {
   chooseApp: send(Send.chooseApp),
   installDependencies: send(Send.installDependencies),
   agreeToStart: send(Send.agreeToStart),
+  answerName: send(Send.answerName),
+  nameCardShown: send(Send.nameCardShown),
   createEnvFile: send(Send.createEnvFile),
   openEnvFile: send(Send.openEnvFile),
 
@@ -316,6 +318,7 @@ const api: GuiApi = {
   openCustomAgentsFile: send(Send.openCustomAgentsFile),
   untrustProject: (root) => legacyInvoke(Invoke.untrustProject, root),
   untrustRemoteOrigin: (origin) => legacyInvoke(Invoke.untrustRemoteOrigin, origin),
+  forgetName: (root, name) => legacyInvoke(Invoke.forgetName, root, name),
   resetStartCommand: (root) => legacyInvoke(Invoke.resetStartCommand, root),
   clearRecent: () => legacyInvoke(Invoke.clearRecent),
   clearStorage: (kind) => legacyInvoke(Invoke.clearStorage, kind),

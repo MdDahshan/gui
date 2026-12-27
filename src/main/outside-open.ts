@@ -13,10 +13,13 @@ import { parseRemotePreviewUrl } from './remote-url'
 /** How long the start screen waits for the user to answer before it counts as no. */
 export const OPEN_ASK_MS = 120_000
 
-/** What gui_open / gui_open_url is asked to open: a canvas by id, a folder, or a remote URL. */
+/**
+ * What gui_open / gui_open_url is asked to open: a canvas by id, a folder, or a remote URL.
+ * `address`: where that project's app is, by a name such as myapp.test (own-names.ts).
+ */
 export type OpenRequest = (
   | { canvas: string }
-  | { folder: string }
+  | { folder: string; address?: string }
   | { url: string; title?: string; root?: string; remoteRequest?: boolean }
 ) & { signal?: AbortSignal; feedbackCallback?: FeedbackCallback }
 
@@ -45,6 +48,8 @@ export interface OpenableTab {
   ): Promise<boolean>
   navigateRemote?(url: string, title?: string, root?: string): Promise<void>
   markOpenedByOutsideAgent?(): void
+  /** Shows its app at a name on this computer, or asks the user about it first */
+  showNamedApp?(url: string): Promise<void>
   setFeedbackCallback?(callback: FeedbackCallback | null): void
 }
 
@@ -214,6 +219,7 @@ export async function openForOutside<T extends OpenableTab, W extends OpenableWi
   const { signal } = request
   signal?.throwIfAborted()
   if ('url' in request) return openRemoteForOutside(request, deps)
+  const address = 'folder' in request ? request.address : undefined
 
   let kind: 'canvas' | 'project'
   let root: string
@@ -229,6 +235,8 @@ export async function openForOutside<T extends OpenableTab, W extends OpenableWi
     if (!(await deps.isDirectory(path))) throw new Error(`${path} is not a folder.`)
     const board = await deps.canvasAt(path)
     kind = board ? 'canvas' : 'project'
+    if (request.address && board)
+      throw new Error(`${path} is a canvas, which has no app of its own.`)
     root = board || (await deps.projectRoot(path))
   }
 
@@ -240,6 +248,7 @@ export async function openForOutside<T extends OpenableTab, W extends OpenableWi
     win.showTab(tab)
     deps.reveal(win)
     if (request.feedbackCallback) tab.setFeedbackCallback?.(request.feedbackCallback)
+    if (address) await tab.showNamedApp?.(address)
     const target = tab.outsideTarget()
     if (target) return target
     throw new Error(`Gui is still opening ${root}. Call gui_status in a moment.`)
@@ -268,6 +277,7 @@ export async function openForOutside<T extends OpenableTab, W extends OpenableWi
   await deps.open(tab, kind, path)
   tab.markOpenedByOutsideAgent?.()
   if (request.feedbackCallback) tab.setFeedbackCallback?.(request.feedbackCallback)
+  if (address && tab.projectRoot === root) await tab.showNamedApp?.(address)
   const target = tab.outsideTarget()
   if (!target || target.root !== root) throw new Error(`Gui couldn't open ${root}.`)
   return target

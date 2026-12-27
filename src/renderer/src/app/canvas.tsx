@@ -1,6 +1,7 @@
 import {
   createContext,
   Fragment,
+  type MouseEvent,
   type ReactNode,
   type RefObject,
   useContext,
@@ -18,12 +19,14 @@ import {
 import type { StartForm } from '../../../shared/ipc'
 import { IS_MAC, THIS_COMPUTER, YOUR_COMPUTER } from '../../../shared/platform'
 import {
+  ANSWER_AFTER_MS,
   type ConsentLine,
   type DevServerState,
   frameLabel,
   hasDevServerConfig,
   isAttachedProject,
   isAttachStartCommand,
+  type NameQuestion,
   type ProjectInfo,
   type ProjectSetup,
   type ProjectTemplate,
@@ -155,27 +158,35 @@ export function Canvas({ state }: { state: WindowState }) {
       </main>
     )
 
+  // Gui's question about an address has the canvas to itself: main hides the page meanwhile.
+  const asking = state.nameQuestion !== null
+  const still = asking ? null : preview.still
+
   return (
     <main ref={ref} className="relative min-h-0 flex-1 overflow-hidden bg-canvas">
       {/* Main hides the preview under a sheet: its frame stays around its picture there, and
           goes with the preview when it has none. */}
-      {preview.frame && preview.visible && !(sheetOver(state) && !pictured) && !morphing && (
-        <ViewportEdge
-          frame={preview.frame}
-          presets={state.viewportPresets}
-          agentActive={preview.agent !== null}
-          agentViewport={preview.agentViewport}
-        />
-      )}
-      {preview.still && !preview.visible && <Still src={preview.still} frame={preview.frame} />}
-      <OverStill value={!!preview.still && !preview.visible}>
+      {preview.frame &&
+        preview.visible &&
+        !asking &&
+        !(sheetOver(state) && !pictured) &&
+        !morphing && (
+          <ViewportEdge
+            frame={preview.frame}
+            presets={state.viewportPresets}
+            agentActive={preview.agent !== null}
+            agentViewport={preview.agentViewport}
+          />
+        )}
+      {still && !preview.visible && <Still src={still} frame={preview.frame} />}
+      <OverStill value={!!still && !preview.visible}>
         {/* Without a project the column has the window to itself, clear of its title bar. */}
         <MessageColumn roomy={!state.project}>
           <CanvasMessage state={state} />
         </MessageColumn>
       </OverStill>
       {/* Over the message's scroller, which fills the canvas, as the rulers are. */}
-      {appUp(state) && preview.device.status === 'running' && preview.deviceSession && (
+      {appUp(state) && !asking && preview.device.status === 'running' && preview.deviceSession && (
         <DeviceScreen
           key={preview.deviceSession}
           device={preview.device}
@@ -189,7 +200,7 @@ export function Canvas({ state }: { state: WindowState }) {
       )}
       {/* Main sends them only while the
           app's page is on screen and at rest. */}
-      <Rulers />
+      {!asking && <Rulers />}
     </main>
   )
 }
@@ -317,6 +328,10 @@ function CanvasMessage({ state }: { state: WindowState }) {
   const logsOpen = state.drawer.open && state.drawer.tab === 'server'
 
   if (!project) return <EmptyState state={state} />
+
+  // Ahead of all else, and in the page's place.
+  const question = state.nameQuestion
+  if (question) return <NameCard key={question.id} question={question} project={project.name} />
 
   // With the app up, a phone has the canvas: its screen, or the card until there is one.
   if (preview.target !== 'web' && appUp(state)) {
@@ -473,9 +488,12 @@ function CanvasMessage({ state }: { state: WindowState }) {
         icon="loading"
         heading="Waiting for your app…"
         detail={
-          <span>
-            Gui shows it again once it answers at <span className={ADDRESS}>{devServer.url}</span>
-          </span>
+          // Why it doesn't count at the moment, when there's more to it than no answer.
+          devServer.errorLine || (
+            <span>
+              Gui shows it again once it answers at <span className={ADDRESS}>{devServer.url}</span>
+            </span>
+          )
         }
         actions={
           <Button onClick={() => gui.restartDevServer()}>
@@ -492,9 +510,11 @@ function CanvasMessage({ state }: { state: WindowState }) {
         icon="loading"
         heading="Waiting for your app…"
         detail={
-          <span>
-            Gui shows it once it answers at <span className={ADDRESS}>{connected.url}</span>
-          </span>
+          devServer.errorLine || (
+            <span>
+              Gui shows it once it answers at <span className={ADDRESS}>{connected.url}</span>
+            </span>
+          )
         }
         start={project}
         actions={(change) => (
@@ -777,6 +797,66 @@ function ConsentCard({
         </Button>
       }
       env={env}
+    />
+  )
+}
+
+/**
+ * An address on this computer by a name of its own, such as myapp.test: only the user knows
+ * whether it's their app, and this card is the only place to say so (main/project-names.ts).
+ * What's sent back is the question it showed, and it counts only once the card has been on screen
+ * for a moment: a click meant for what was there before isn't an answer. Main sees to that; so does
+ * the card, by when the click was made, as main may be too busy to hear of it before that's over.
+ */
+function NameCard({ question, project }: { question: NameQuestion; project: string }) {
+  const { id, name, url, no, seen } = question
+  const onScreen = useRef(Number.POSITIVE_INFINITY)
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `seen` starts it over
+  useEffect(() => {
+    let frame = 0
+    // The second frame begins after the first has been drawn; neither comes in a hidden window.
+    const drawn = () => {
+      cancelAnimationFrame(frame)
+      onScreen.current = Number.POSITIVE_INFINITY
+      if (document.hidden) return
+      frame = requestAnimationFrame(() => {
+        frame = requestAnimationFrame(() => {
+          onScreen.current = performance.now()
+          gui.nameCardShown(id)
+        })
+      })
+    }
+    drawn()
+    document.addEventListener('visibilitychange', drawn)
+    return () => {
+      cancelAnimationFrame(frame)
+      document.removeEventListener('visibilitychange', drawn)
+    }
+  }, [id, seen])
+  const answer = (own: boolean) => (event: MouseEvent) => {
+    if (event.timeStamp - onScreen.current >= ANSWER_AFTER_MS) gui.answerName(id, name, own)
+  }
+  return (
+    <SetupCard
+      icon={Globe}
+      heading={`Is ${name} your own app?`}
+      detail={
+        <span>
+          <span className={ADDRESS}>{url}</span> leads to {THIS_COMPUTER}. If it’s your app, you can
+          use Design mode on it, and your agent can see and use it. Gui remembers your answer for{' '}
+          {project}.
+        </span>
+      }
+      actions={
+        <>
+          <Button variant="primary" onClick={answer(true)}>
+            Yes, it’s mine
+          </Button>
+          <Button onClick={answer(false)}>
+            {no === 'website' ? 'No, open it as a website' : 'No, don’t use it'}
+          </Button>
+        </>
+      }
     />
   )
 }
@@ -1270,7 +1350,7 @@ function StartCommandForm({
           <Field
             label="Address"
             htmlFor={START_FIELDS.attachUrl}
-            hint={`An address on ${THIS_COMPUTER}, like http://localhost:3000.`}
+            hint={`An address on ${THIS_COMPUTER}, like http://localhost:3000 or https://myapp.test.`}
             error={save.error?.includes('address') ? save.error : undefined}
           >
             <Input
@@ -1338,7 +1418,7 @@ function StartCommandForm({
             label="Address"
             htmlFor={START_FIELDS.url}
             hint="Only if your app doesn’t print its address."
-            error={save.error?.includes('address must') ? save.error : undefined}
+            error={save.error?.includes('address') ? save.error : undefined}
           >
             <Input
               {...field}
@@ -1348,7 +1428,7 @@ function StartCommandForm({
               onChange={(event) => setSpawnUrl(event.target.value)}
             />
           </Field>
-          {save.error && !/isn’t a folder|address must/.test(save.error) && (
+          {save.error && !/isn’t a folder|address/.test(save.error) && (
             <InlineError>{save.error}</InlineError>
           )}
         </>

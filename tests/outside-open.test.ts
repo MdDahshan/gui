@@ -32,6 +32,8 @@ class FakeTab {
   asked: { folder: string; ms: number }[] = []
   askedUrls: { origin: string; url: string; title: string | undefined; ms: number }[] = []
   navigatedRemote: { url: string; title?: string; root?: string }[] = []
+  named: string[] = []
+  onNamed: (() => Promise<void>) | null = null
   constructor(readonly name: string) {}
   get hasProject() {
     return this.root !== null || this.remote !== null
@@ -86,6 +88,10 @@ class FakeTab {
   async askToOpenUrl(origin: string, url: string, title: string | undefined, ms: number) {
     this.askedUrls.push({ origin, url, title, ms })
     return this.onAsk ? this.onAsk() : this.answer
+  }
+  async showNamedApp(url: string) {
+    this.named.push(url)
+    await this.onNamed?.()
   }
   async navigateRemote(url: string, title?: string, root?: string) {
     this.navigatedRemote.push({ url, title, root })
@@ -460,4 +466,40 @@ test('gui_open_url rejects loopback for remote Tailscale callers and re-asks aft
   await expect(open({ url: 'http://hp-server.tail1234.ts.net:5173/next' })).rejects.toThrow(
     declined('http://hp-server.tail1234.ts.net:5173'),
   )
+})
+
+test('an address with a name goes to the tab of the project it’s for, which asks about it', async () => {
+  const { windows, opened, openedRemote, trustedOrigins, open } = world()
+  const address = 'https://myapp.test/'
+  const target = await open({ folder: p('/work/shop'), address })
+  expect(target.root).toBe(p('/work/shop'))
+  expect(opened).toHaveLength(1)
+  const [tab] = windows[0].tabs
+  expect(tab.named).toEqual([address])
+  // The project is open by now: the same tab, once more.
+  await open({ folder: p('/work/shop'), address })
+  expect(opened).toHaveLength(1)
+  expect(tab.named).toEqual([address, address])
+  // It's nothing like the approval of a remote address.
+  expect(openedRemote).toEqual([])
+  expect([...trustedOrigins]).toEqual([])
+})
+
+test('a project the user has never opened is asked about first, and its address only then', async () => {
+  const { windows, open } = world()
+  const [tab] = windows[0].tabs
+  tab.answer = false
+  await expect(
+    open({ folder: p('/work/new-app'), address: 'https://myapp.test/' }),
+  ).rejects.toThrow('declined')
+  expect(tab.named).toEqual([])
+})
+
+test('why a name can’t be the app reaches the agent, and a canvas has none', async () => {
+  const { windows, open } = world()
+  windows[0].tabs[0].onNamed = () => Promise.reject(new Error('myapp.test leads somewhere else.'))
+  await expect(open({ folder: p('/work/shop'), address: 'https://myapp.test/' })).rejects.toThrow(
+    'leads somewhere else',
+  )
+  await expect(open({ folder: IN_REPO, address: 'https://myapp.test/' })).rejects.toThrow('canvas')
 })

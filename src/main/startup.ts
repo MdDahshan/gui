@@ -1,6 +1,7 @@
 import {
   type DevServerState,
   isAttachedProject,
+  type NameQuestion,
   type PreviewState,
   type ProjectInfo,
   type ProjectSetup,
@@ -24,6 +25,7 @@ export interface StartupState {
   setup: ProjectSetup | null
   devServer: DevServerState
   preview: Pick<PreviewState, 'url' | 'error'>
+  nameQuestion?: Pick<NameQuestion, 'name'> | null
 }
 
 /** A line of output past this many characters is cut (a minified bundle, a JSON dump). */
@@ -115,12 +117,20 @@ export class CauseReader {
 export const WSL_START =
   "This project is inside WSL, and Gui can't install or start apps there yet, so it ran nothing. Don't install or start it from Windows either: that puts Windows packages in a Linux project. Ask the user to start the app in WSL, then call set_start_command with mode: 'attach' and the address it prints."
 
+/** The user is asked whether a name such as myapp.test is their app (project-names.ts). */
+const askingAbout = (name: string) =>
+  `Gui is asking the user whether ${name} is their own app. Only they can answer, in Gui's window: wait for them, and don't try to open the app another way.`
+
 /**
  * Where getting the app running stopped; null while it's on its way or running. `tools`: whether
  * the agent that hears it has Gui's.
  */
-export function startupFailure({ project, setup, devServer, preview }: StartupState, tools = true) {
+export function startupFailure(
+  { project, setup, devServer, preview, nameQuestion }: StartupState,
+  tools = true,
+) {
   if (!project) return null
+  if (nameQuestion && devServer.status !== 'running') return askingAbout(nameQuestion.name)
   const attached = devServer.attached || isAttachedProject(project)
   if (attached) {
     if (devServer.status === 'exited') {
@@ -179,9 +189,11 @@ export function startupFailure({ project, setup, devServer, preview }: StartupSt
 }
 
 /** The dev server's state in a few lines, heading the agent's dev_server_logs. */
-export function describeServer(state: StartupState) {
-  const { project, setup, devServer, preview } = state
+export function describeServer(state: StartupState): string {
+  const { project, setup, devServer, preview, nameQuestion } = state
   if (!project) return 'No project is open.'
+  if (nameQuestion)
+    return `${askingAbout(nameQuestion.name)}\n${describeServer({ ...state, nameQuestion: null })}`
   if (devServer.attached || isAttachedProject(project)) {
     const target =
       devServer.url ?? (isAttachedProject(project) ? project.custom.url : '(unknown address)')

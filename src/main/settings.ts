@@ -20,6 +20,8 @@ import { customAgentEntries, deleteCustomAgent, saveCustomAgent } from './agents
 import { clearUsage } from './analytics'
 import { cliInstallState } from './cli-install'
 import { archiveStoredChat, historyFile } from './history'
+import { listNames, openAt, takeBack } from './name-answers'
+import { nameGuard } from './name-guard'
 import { windowChrome } from './os'
 import { outsideAgentsState, refreshOutsideTailscale } from './outside-agents'
 import {
@@ -127,13 +129,16 @@ export async function getSettings(sender: WebContents): Promise<SettingsState> {
 
 async function buildState(): Promise<SettingsState> {
   const prefs = getPrefs()
-  const [custom, trustedProjects, startCommands, recentProjects, cli] = await Promise.all([
-    customAgentEntries(),
-    listTrusted(),
-    listStartCommands(),
-    loadRecent(),
-    cliInstallState(),
-  ])
+  const [custom, trustedProjects, ownNames, startCommands, recentProjects, cli] = await Promise.all(
+    [
+      customAgentEntries(),
+      listTrusted(),
+      listNames(),
+      listStartCommands(),
+      loadRecent(),
+      cliInstallState(),
+    ],
+  )
   return {
     agents: agentHealth.list(),
     defaultAgentId: prefs.agentId,
@@ -142,6 +147,7 @@ async function buildState(): Promise<SettingsState> {
     customAgents: custom.entries,
     customAgentsError: custom.error,
     trustedProjects,
+    ownNames,
     trustedRemoteOrigins: prefs.trustedRemoteOrigins,
     startCommands,
     recentProjects,
@@ -275,8 +281,24 @@ export async function deleteCustom(name: string) {
 /** Its app stops, and its card asks again before anything of it runs (the agent too). */
 export async function untrustProject(root: string) {
   await untrust(root)
-  for (const tab of allTabs()) if (tab.projectRoot === root) void tab.retryStartup()
+  // What the user said of its app's addresses goes with it.
+  await takeNamesBack(root)
+  for (const tab of await openAt([root], allTabs())) void tab.retryStartup()
   await refreshSettings()
+}
+
+/** Gui asks again whether `name` is this project's own app; until then it's a website. */
+export async function forgetName(root: string, name: string) {
+  await takeNamesBack(root, name)
+  await refreshSettings()
+}
+
+/** One name, or all of them. Tabs with the project open first: a page there isn't the app now. */
+async function takeNamesBack(root: string, name?: string) {
+  const { roots, names } = await takeBack(root, name)
+  for (const tab of await openAt(roots, allTabs()))
+    for (const gone of names) tab.nameTakenBack(gone)
+  await nameGuard.release(names)
 }
 
 /** Closes any open remote preview for `origin` and requires approval again next time. */

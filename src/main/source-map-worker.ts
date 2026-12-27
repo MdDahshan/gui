@@ -246,10 +246,11 @@ export async function isBuiltFrom(
   scriptUrl: string,
   { code, source }: Build,
   fetchImpl: typeof fetch = fetch,
+  allowedOrigin?: string,
 ): Promise<boolean> {
-  const script = await fetchText(scriptUrl, undefined, fetchImpl)
+  const script = await fetchText(scriptUrl, allowedOrigin, fetchImpl)
   if (!script?.includes(code)) return false
-  const map = await readMap(script, scriptUrl, undefined, fetchImpl)
+  const map = await readMap(script, scriptUrl, allowedOrigin, fetchImpl)
   const sources = (map?.consumer as { sources?: string[] } | undefined)?.sources ?? []
   return sources.some((name) => map?.consumer.sourceContentFor(name, true) === source)
 }
@@ -265,8 +266,9 @@ export async function mapServedPosition(
   line: number,
   column: number,
   fetchImpl: typeof fetch = fetch,
+  allowedOrigin?: string,
 ): Promise<MappedPosition | null> {
-  const text = await fetchText(mapUrl, undefined, fetchImpl, SERVED_TIMEOUT_MS)
+  const text = await fetchText(mapUrl, allowedOrigin, fetchImpl, SERVED_TIMEOUT_MS)
   if (!text) return null
   let map = lastServed?.url === mapUrl && lastServed.text === text ? lastServed.map : null
   if (!map) {
@@ -281,17 +283,27 @@ export async function mapServedPosition(
   return { source: at.source, line: at.line, column: at.column + 1, content }
 }
 
+/** Answers with what main has read (`MapRequest.given`), and with nothing else. */
+export function fetchGiven(given: Record<string, string>): typeof fetch {
+  const answer = async (url: string | URL | Request) => {
+    const text = Object.hasOwn(given, String(url)) ? given[String(url)] : undefined
+    return new Response(text ?? null, { status: text === undefined ? 404 : 200 })
+  }
+  return Object.assign(answer, { preconnect: () => undefined })
+}
+
 // Node.js takes a while over its first fetch: have it behind us before the first pick.
 if (parentPort) void fetch('data:,').catch(() => undefined)
 
 parentPort?.on('message', async (request: MapRequest) => {
-  const { scriptUrl, line, column, allowedOrigin, served, since, build } = request
+  const { scriptUrl, line, column, allowedOrigin, served, since, build, given } = request
+  const from = given ? fetchGiven(given) : fetch
   try {
     const result = build
-      ? await isBuiltFrom(scriptUrl, build)
+      ? await isBuiltFrom(scriptUrl, build, from, allowedOrigin)
       : served
-        ? await mapServedPosition(scriptUrl, line, column)
-        : await mapPosition(scriptUrl, line, column, allowedOrigin, fetch, since)
+        ? await mapServedPosition(scriptUrl, line, column, from, allowedOrigin)
+        : await mapPosition(scriptUrl, line, column, allowedOrigin, from, since)
     parentPort?.postMessage({ result })
   } catch {
     // Malformed/unavailable maps fall back to approximate locations in the caller.

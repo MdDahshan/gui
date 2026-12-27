@@ -10,22 +10,27 @@ import type { AppStartCause } from './analytics-queue'
 import {
   type AddressCandidate,
   findInterval,
+  namedAddress,
   onlyWords,
   ownPath,
   type PageKind,
   pickAddress,
   portOf,
+  probeAnswer,
   probeKey,
   probePage,
   RECENT_OUTPUT_MS,
+  SETTLE_MS,
   SLOW_START_MS,
 } from './app-address'
 import { isOwnContainer } from './containers'
 import { expoEnv, expoServerAt, takeExpoPort } from './expo-server'
 import { isForOtherSystem } from './installed-packages'
-import { NextBasePath } from './next-base-path'
+import { isLoopback } from './loopback'
+import { NextBasePath, nextBasePath } from './next-base-path'
 import { commandShell, wslShell } from './os'
 import { Output } from './output'
+import { nameIn } from './own-names'
 import { answerPortQuestion } from './port-question'
 import {
   expectListeners,
@@ -118,16 +123,30 @@ const stripAnsi = (text: string) => text.replace(MOVED_OVER, ' ').replace(ANSI, 
 
 let lastLogsId = 0
 
+/** A `LOCAL_URL` as an address to open; null for another host that only begins like one. */
 function normalizeUrl(raw: string) {
   try {
     const url = new URL(raw.replace(IN_BRACKETS, '$1').replace(/[).,;]+$/, ''))
     if (url.hostname === '0.0.0.0' || url.hostname === '[::]' || url.hostname === '[::1]') {
       url.hostname = 'localhost'
     }
-    return url.toString()
+    return isLoopback(url.href) ? url.href : null
   } catch {
     return null
   }
+}
+
+/**
+ * Names such as myapp.test, which a proxy Gui didn't start answers for (own-names.ts), as the tab
+ * knows them for the open project.
+ */
+export interface AppNames {
+  /** The user said the address's name is their own app */
+  own(url: string): boolean
+  /** Where on this computer the name leads right now, or why it doesn't */
+  at(url: string): Promise<{ host: string } | { refused: string }>
+  /** Asks the user about an address this run printed, once; true if it's their app */
+  ask(url: string): Promise<boolean>
 }
 
 export interface DevServerEvents {
@@ -221,6 +240,10 @@ export class DevServer extends EventEmitter<DevServerEvents> {
     null
   /** The HTTP status of what the preview opened by itself; null once anyone did anything. */
   untouched: (() => number | null) | null = null
+  /** What the tab knows of names such as myapp.test; without it only this computer's own count. */
+  names: AppNames | null = null
+  /** The address with a name that this run printed as the app's, and since when */
+  private named: { url: string; since: number; said: 'nothing' | 'asked' | 'no' } | null = null
   /** Cuts `findApp`'s wait short: there's something new to look at, or nothing left to find. */
   private wakeFind = () => {}
   /** Cuts the attached health-poll wait short on detach/dispose/new run. */
@@ -275,6 +298,11 @@ export class DevServer extends EventEmitter<DevServerEvents> {
     return origins
   }
 
+  /** An address on this computer, or with a name the user said is their app. */
+  private checkedUrl(url: string) {
+    return validateStartCommandUrl(url, (named) => this.names?.own(named) ?? false)
+  }
+
   /**
    * `url` is where the app will answer, for a server that doesn't print its address. `expo` is
    * an Expo app's server.
@@ -284,7 +312,7 @@ export class DevServer extends EventEmitter<DevServerEvents> {
     if (this.proc || this.staticServer || this.staticPending || this.disposed) return
     this.stopAttachTimers()
     if (url && !expo) {
-      const checked = validateStartCommandUrl(url)
+      const checked = this.checkedUrl(url)
       if ('error' in checked) {
         this.fail(checked.error)
         return
@@ -317,6 +345,7 @@ export class DevServer extends EventEmitter<DevServerEvents> {
     this.stopping = false
     this.partial = ''
     this.printed = []
+    this.named = null
     this.local.clear()
     this.sideTools.clear()
     this.cause = new CauseReader()
@@ -361,7 +390,8 @@ export class DevServer extends EventEmitter<DevServerEvents> {
     if (expoPort && url) void this.waitForExpo(url, expoPort, run)
     else if (url) {
       this.update({ url })
-      void this.waitUntilReachable(url, run)
+      if (nameIn(url)) void this.waitForNamed(url, run)
+      else void this.waitUntilReachable(url, run)
     } else void this.findApp(run)
     this.onEnd(proc, ({ exitCode: code, signal }) => {
       if (run !== this.run) return
@@ -427,6 +457,7 @@ export class DevServer extends EventEmitter<DevServerEvents> {
     this.stopping = false
     this.partial = ''
     this.printed = []
+    this.named = null
     this.local.clear()
     this.sideTools.clear()
     this.cause = new CauseReader()
@@ -491,7 +522,7 @@ export class DevServer extends EventEmitter<DevServerEvents> {
    */
   async attach(url: string, logFile: string | null = null, found = false) {
     if (this.proc || this.staticServer || this.staticPending || this.disposed) return
-    const checked = validateStartCommandUrl(url)
+    const checked = this.checkedUrl(url)
     if ('error' in checked) {
       this.fail(checked.error)
       return
@@ -504,6 +535,7 @@ export class DevServer extends EventEmitter<DevServerEvents> {
     this.stopping = false
     this.partial = ''
     this.printed = []
+    this.named = null
     this.local.clear()
     this.sideTools.clear()
     this.cause = new CauseReader()
@@ -906,6 +938,92 @@ export class DevServer extends EventEmitter<DevServerEvents> {
         // messages name.
         if (!this.state.url) this.update({ url })
       }
+      if (this.names && !this.named && !BESIDE_THE_APP.test(line)) {
+        const url = namedAddress(line)
+        if (url) this.named = { url, since: now, said: 'nothing' }
+      }
+    }
+  }
+
+  /**
+   * An address with a name of its own that this run printed (`named`): the app's once the user has
+   * said so. Asked only while the server has had no page itself for a moment, as Vite behind
+   * Laravel hasn't, and once that's `known`. True while it isn't settled, so nothing else is
+   * picked meanwhile.
+   */
+  private namedWaits(run: number, known: boolean): boolean {
+    const { named, names } = this
+    if (!named || !names || named.said === 'no') return false
+    if (named.said === 'asked') return true
+    const early = !known || Date.now() - named.since < SETTLE_MS
+    if (early && !names.own(named.url)) return true
+    named.said = 'asked'
+    void names.ask(named.url).then((own) => {
+      if (!this.looking(run) || this.named !== named) return
+      named.said = 'no'
+      if (own) {
+        this.fixedUrl = named.url
+        this.update({ url: named.url })
+        void this.waitForNamed(named.url, run, true)
+      }
+      this.wakeFind()
+    })
+    return true
+  }
+
+  /**
+   * The app at a name of its own, which another program answers for: Herd's or DDEV's proxy, not
+   * this run's, so whose port it is says nothing. What counts instead is the user's yes for
+   * exactly this name, that the name leads to this computer, and that something answers for it
+   * there. A page is the app at once; anything else once it's had a moment, and a proxy that says
+   * the app behind it isn't up only after longer, as the command may still be starting it.
+   * `printed`: by the command, which leaves out a Next.js app's own path here too.
+   */
+  private async waitForNamed(url: string, run: number, printed = false) {
+    const { pathname, search } = new URL(url)
+    const live = () => this.looking(run)
+    /** What a Next.js app has at the path in its config, once `/` turned out to have no page */
+    let base: { path: string | null; kind: PageKind | null } | null = null
+    const started = Date.now()
+    let noted = false
+    while (live()) {
+      const at = await this.names?.at(url)
+      const host = at && 'host' in at ? at.host : null
+      const open = host !== null && (await portOpen(host, portOf(url)))
+      const answer = open ? await probeAnswer(url, host, pathname + search) : null
+      if (!live()) return
+      const waited = Date.now() - started
+      const behind = answer?.status === 502 || answer?.status === 503 || answer?.status === 504
+      const enough = behind ? OWNERSHIP_GRACE_MS : SETTLE_MS
+      if (answer && host !== null) {
+        const { kind } = answer
+        // Slow, `/` may have no page either: Next.js takes long to say so at first.
+        const lost = kind === 'error-page' || kind === 'not-found' || kind === 'slow'
+        if (printed && pathname === '/' && lost && !behind && !base) {
+          const asked = { path: await nextBasePath(this.cwd), kind: null as PageKind | null }
+          if (!live()) return
+          base = asked
+          if (asked.path) {
+            void probePage(url, host, asked.path, undefined, SLOW_START_MS).then((there) => {
+              asked.kind = there
+            })
+          }
+        }
+        const shown = base?.path && base.kind === 'page' ? new URL(base.path, url).href : url
+        const page = kind === 'page' || shown !== url
+        const asking = !!base?.path && !base.kind
+        const waits = kind === 'socket' || waited <= enough || asking
+        if (page || !waits) {
+          this.gotPage = page
+          this.update({ status: 'running', url: shown })
+          return
+        }
+      }
+      if (at && 'refused' in at && waited > SETTLE_MS && !noted) {
+        noted = true
+        this.update({ lastLine: at.refused })
+      }
+      await new Promise((resolve) => setTimeout(resolve, 400))
     }
   }
 
@@ -1010,6 +1128,8 @@ export class DevServer extends EventEmitter<DevServerEvents> {
       if (page && current) current.kind = 'page'
       this.wakeFind()
     })
+    /** Next.js on a host with a name of its own (`next dev -H myapp.test`) prints only that. */
+    const named = (port: number) => this.named !== null && portOf(this.named.url) === port
     /**
      * Next.js takes long to answer at first, also that it has no page: its path is asked meanwhile,
      * or `/` would be taken for a page that's only slow.
@@ -1018,13 +1138,13 @@ export class DevServer extends EventEmitter<DevServerEvents> {
       const found = candidates.get(port)
       const undecided = !found?.kind || found.kind === 'slow'
       if (!found || !undecided || ownPath(found.url, this.printed, this.local)) return
-      if (this.local.has(found.url)) void base.ask(found.url, host)
+      if (named(port) || this.local.has(found.url)) void base.ask(found.url, host)
     }
     const askPath = (port: number, host: string) => {
       const url = candidates.get(port)?.url
       const own = () => url && ownPath(url, this.printed, this.local)
       const path = own()
-      if (url && !path && this.local.has(url)) void base.ask(url, host)
+      if (url && !path && (named(port) || this.local.has(url))) void base.ask(url, host)
       if (!url || !path) return
       const asks = `${probeKey(url, host)} ${path}`
       if (paths.get(port)?.asks === asks) return
@@ -1097,8 +1217,12 @@ export class DevServer extends EventEmitter<DevServerEvents> {
       const url = await this.pinnedUrl(first.url, first.port, this.proc?.pid)
       if (live() && probe?.busy && probes.get(first.port) === probe) this.emit('likely', url)
     }
+    /** Nothing it listens on could be a web page: no port yet, or only one for websockets. */
+    const nothingToAsk = () => [...candidates.values()].every(({ kind }) => kind === 'socket')
     let noted = false
     while (live()) {
+      // The app is at a name of its own (`namedWaits`), which is waited for instead.
+      if (this.fixedUrl) return
       const pid = this.proc?.pid
       const listeners = pid ? await listenersOf(pid) : null
       if (!live()) return
@@ -1174,7 +1298,14 @@ export class DevServer extends EventEmitter<DevServerEvents> {
 
       const chosen = pickAddress([...candidates.values()], Date.now(), this.printed.length > 0)
       const host = (chosen && seen.get(chosen.port)?.host) ?? ''
-      if (chosen && (chosen.kind === 'page' || !base.asking(chosen.url, host))) {
+      const page = chosen?.kind === 'page'
+      // What's no page waits while one may still come at the app's own path (`base`), and while a
+      // name it printed may be the app (`namedWaits`). The two run side by side, and nobody is
+      // asked about the name before it's known what the server has itself.
+      const atPath = chosen !== null && !page && base.asking(chosen.url, host)
+      const known = !atPath && (chosen ? chosen.kind !== null : nothingToAsk())
+      const named = !page && chosen?.kind !== 'slow' && this.namedWaits(run, known)
+      if (chosen && !atPath && !named) {
         const url = await this.pinnedUrl(base.at(chosen.url, host), chosen.port, pid)
         this.gotPage = chosen.kind === 'page'
         if (!live()) return
@@ -1321,7 +1452,11 @@ export class DevServer extends EventEmitter<DevServerEvents> {
   private async pollAttached(url: string, run: number) {
     const live = () => run === this.run && !this.disposed && this.state.attached
     while (live()) {
-      const reachable = await probeAttachedUrl(url)
+      // A name is looked up each time: it may lead somewhere else by now.
+      const at = nameIn(url) ? await this.names?.at(url) : null
+      const reachable =
+        at && 'host' in at ? await portOpen(at.host, portOf(url)) : await probeAttachedUrl(url)
+      const why = at && 'refused' in at ? at.refused : ''
       if (!live()) return
       if (reachable && this.state.status !== 'running') {
         this.update({
@@ -1338,9 +1473,11 @@ export class DevServer extends EventEmitter<DevServerEvents> {
           url,
           attached: true,
           cameUp: true,
-          errorLine: '',
-          lastLine: `Waiting for your app at ${url}…`,
+          errorLine: why,
+          lastLine: why || `Waiting for your app at ${url}…`,
         })
+      } else if (!reachable && why !== this.state.errorLine) {
+        this.update({ errorLine: why, lastLine: why || `Waiting for your app at ${url}…` })
       }
       const wait =
         this.state.status === 'running' ? ATTACH_POLL_RUNNING_MS : ATTACH_POLL_STARTING_MS
@@ -1473,6 +1610,8 @@ export async function probeAttachedUrl(url: string): Promise<boolean> {
     ) {
       return anyLoopbackOpen(port)
     }
+    // Only an address with its own number here: a name's is looked up first (`pollAttached`).
+    if (nameIn(url)) return false
     const host = parsed.hostname.replace(/^\[|\]$/g, '')
     return portOpen(host, port)
   } catch {

@@ -24,6 +24,7 @@ import { alignGuides, describeAlignment } from './guide-alignment'
 import type { ContrastInfo } from './inspect-details'
 import type { ForcedState, Inspector, InspectorSession } from './inspector'
 import { isLoopback, sameLoopbackOrigin } from './loopback'
+import type { OwnNames } from './own-names'
 import { copyShown, drawnAgain, onScreen } from './page-capture'
 import { PhoneTools, phoneRefusal, type ShownPhone } from './phone-tools'
 import {
@@ -194,6 +195,8 @@ export interface PageDeps {
    * port on the other address family (DevServer's `pinnedUrl`).
    */
   loopbackAliases?: () => boolean
+  /** `app` only: names the user said are this project's own app; `origins` still says where */
+  ownNames?: () => OwnNames | undefined
   /** `app` only: approved remote origin when previewing a remote dev server; null/absent for local. */
   remoteOrigin?: () => string | null
   /** `app` only: what to tell the agent when the preview shows none of `origins` */
@@ -750,7 +753,7 @@ export class PageTools {
       (remoteOrigin
         ? 'The preview is not showing the approved remote dev server'
         : 'The preview is not showing the local dev server')
-    if (!isAllowedAppUrl(url, remoteOrigin)) return elsewhere
+    if (!isAllowedAppUrl(url, remoteOrigin, this.page.ownNames?.())) return elsewhere
     const origins = this.page.origins?.()
     if (!origins) return null
     if (remoteOrigin || !this.page.loopbackAliases?.())

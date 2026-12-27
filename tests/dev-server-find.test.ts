@@ -27,7 +27,7 @@ interface Asked {
   host: string
   timeout?: number
   /** A page's own look at whether it's only words (`onlyWords`) takes true or false. */
-  answer(kind: Kind | boolean): Promise<void>
+  answer(kind: Kind | boolean, status?: number): Promise<void>
   /** Its answer takes longer than one that's ready does. */
   late(): Promise<void>
 }
@@ -48,6 +48,23 @@ let open: number[] = []
 /** Holds up the look at who else is on a port */
 let looking: Promise<void> | null = null
 
+const probe = (url: string, host: string, path = '/', late?: () => void, timeout?: number) =>
+  new Promise<{ kind: Kind; status: number | null }>((resolve) => {
+    asked.push({
+      url,
+      path,
+      host,
+      timeout,
+      answer: async (kind, status = 200) => {
+        resolve({ kind: kind as Kind, status })
+        await settled()
+      },
+      late: async () => {
+        late?.()
+        await settled()
+      },
+    })
+  })
 mock.module('../src/main/app-address', () => ({
   ...realAddress,
   onlyWords: (url: string, host: string, path = '/') => {
@@ -60,25 +77,12 @@ mock.module('../src/main/app-address', () => ({
       asked.push({ url: `${url} words?`, path, host, answer, late: async () => {} })
     })
   },
-  probePage: (url: string, host: string, path = '/', late?: () => void, timeout?: number) => {
-    if (!driven) return realAddress.probePage(url, host, path, late, timeout)
-    return new Promise<Kind>((resolve) => {
-      asked.push({
-        url,
-        path,
-        host,
-        timeout,
-        answer: async (kind) => {
-          resolve(kind as Kind)
-          await settled()
-        },
-        late: async () => {
-          late?.()
-          await settled()
-        },
-      })
-    })
-  },
+  probeAnswer: (url: string, host: string, path = '/', late?: () => void, timeout?: number) =>
+    (driven ? probe : realAddress.probeAnswer)(url, host, path, late, timeout),
+  probePage: async (url: string, host: string, path = '/', late?: () => void, timeout?: number) =>
+    driven
+      ? (await probe(url, host, path, late, timeout)).kind
+      : realAddress.probePage(url, host, path, late, timeout),
 }))
 mock.module('../src/main/ports', () => ({
   ...realPorts,
@@ -1545,4 +1549,373 @@ test("what's logged by then isn't an address an agent may act on", async () => {
   const server = await standingIn()
   await server.print('see http://localhost:9999/')
   expect(server.server.printedOrigins()).toEqual(['http://localhost:4000'])
+})
+
+/*
+ * Laravel: `composer dev` runs Vite beside a proxy such as Herd's, which serves the app itself at
+ * https://myapp.test. Vite prints that address, and has no page of its own.
+ */
+const VITE = '  \u279c  Local:   http://localhost:5173/'
+const APP_URL = '  \u279c  APP_URL: https://myapp.test'
+
+/** What the tab says of names: each is asked about until `answer`, and leads to `at`. */
+function named(server: Awaited<ReturnType<typeof starting>>['server']) {
+  const said = { own: false, at: { host: '127.0.0.1' } as { host: string } | { refused: string } }
+  const questions: { url: string; answer(own: boolean): Promise<void> }[] = []
+  server.names = {
+    own: () => said.own,
+    at: async () => said.at,
+    ask: async (url) =>
+      said.own ||
+      new Promise((resolve) =>
+        questions.push({
+          url,
+          answer: async (own) => {
+            said.own = own
+            resolve(own)
+            await settled()
+          },
+        }),
+      ),
+  }
+  return { said, questions }
+}
+
+/** Vite's own port answers that it has no page there, as often as it's asked. */
+const noPage = async () => {
+  for (const each of asked.filter(({ url }) => url.includes('5173')))
+    await each.answer('error-page')
+}
+
+test('an address with a name that the command prints is asked about, and opens on a yes', async () => {
+  const server = await starting()
+  const { questions } = named(server.server)
+  listening = [listener(5173)]
+  open = [5173, 443]
+  await server.print(VITE)
+  await server.print(APP_URL)
+  await noPage()
+  // Not before the server has had a moment to have a page itself.
+  expect(questions).toEqual([])
+  for (let i = 0; i < 8; i++) {
+    wait(500)
+    await server.look()
+    await noPage()
+  }
+  expect(questions.map(({ url }) => url)).toEqual(['https://myapp.test/'])
+  expect(server.found()).toBeNull()
+  await questions[0]?.answer(true)
+  const app = asked.at(-1)
+  expect(app).toMatchObject({ url: 'https://myapp.test/', host: '127.0.0.1' })
+  await app?.answer('page')
+  expect(server.found()).toBe('https://myapp.test/')
+})
+
+test('on a no, what the server itself has is shown, and nothing asks again', async () => {
+  const server = await starting()
+  const { questions } = named(server.server)
+  listening = [listener(5173)]
+  open = [5173, 443]
+  await server.print(VITE)
+  await server.print(APP_URL)
+  for (let i = 0; i < 8; i++) {
+    await noPage()
+    wait(500)
+    await server.look()
+  }
+  await questions[0]?.answer(false)
+  await server.print(APP_URL)
+  await server.look()
+  await noPage()
+  expect(server.found()).toBe('http://localhost:5173/')
+  expect(questions).toHaveLength(1)
+  expect(asked.some(({ url }) => url.includes('myapp.test'))).toBe(false)
+})
+
+test('a server with a page of its own shows that, and never asks', async () => {
+  const server = await starting()
+  const { questions } = named(server.server)
+  listening = [listener(5173)]
+  open = [5173, 443]
+  await server.print(VITE)
+  await server.print(APP_URL)
+  await asked[0]?.answer('page')
+  wait(5000)
+  await server.look()
+  expect(server.found()).toBe('http://localhost:5173/')
+  expect(questions).toEqual([])
+})
+
+test('without a project’s names, what it prints is only text (a remote tab, a canvas)', async () => {
+  const server = await starting()
+  open = [443]
+  await server.print(APP_URL)
+  wait(5000)
+  await server.look()
+  expect(asked).toEqual([])
+  expect(server.found()).toBeNull()
+})
+
+for (const [name, banner] of [
+  ['a name of its own', '  ➜  Local:   http://myapp.test:4200/'],
+  ['a name that begins like this computer’s', '  ➜  Local:   http://localhost.myapp.test:4200/'],
+  ['a name behind a user name like it', '  ➜  Local:   http://localhost:4200@myapp.test/'],
+] as const) {
+  test(`a front end that comes up later at ${name} is neither moved to nor asked about`, async () => {
+    for (const status of [200, 404]) {
+      const server = await standingIn(status, 'Local: http://localhost:4000/')
+      const { questions } = named(server.server)
+      await server.up(banner)
+      open = [...open, 80]
+      listening = [...listening, listener(80)]
+      wait(5000)
+      await server.look()
+      expect(asked).toEqual([])
+      expect(questions).toEqual([])
+      expect(server.found()).toBe('http://localhost:4000/')
+      stop()
+      await settled()
+    }
+  })
+}
+
+test('the app at a name the user said yes to stays, whatever else comes up', async () => {
+  for (const kind of ['page', 'error-page'] as const) {
+    const server = await starting()
+    const { said, questions } = named(server.server)
+    server.server.untouched = () => 404
+    listening = [listener(5173)]
+    open = [5173, 443]
+    await server.print(VITE)
+    await server.print(APP_URL)
+    for (let i = 0; i < 8; i++) {
+      await noPage()
+      wait(500)
+      await server.look()
+    }
+    await questions[0]?.answer(true)
+    wait(realAddress.SETTLE_MS + 1)
+    await asked.at(-1)?.answer(kind, kind === 'page' ? 200 : 404)
+    await until(() => server.found() !== null)
+    expect(server.found()).toBe('https://myapp.test/')
+    expect(said.own).toBe(true)
+
+    asked = []
+    listening = [...listening, listener(4200)]
+    open = [...open, 4200]
+    await server.print('  ➜  Local:   http://localhost:4200/')
+    wait(5000)
+    await server.look()
+    expect(asked).toEqual([])
+    expect(server.found()).toBe('https://myapp.test/')
+    stop()
+    await settled()
+    asked = []
+  }
+})
+
+/*
+ * A Next.js app whose config gives it a path has only a 404 at `/`, and may print a name as well:
+ * another program does (`next dev` beside a proxy), or Next.js itself (`next dev -H myapp.test`).
+ */
+describe('a Next.js app with a path of its own, and a name', () => {
+  const NAMED = '   - Local:        http://myapp.test:3000'
+  let folder = ''
+  beforeEach(() => {
+    folder = mkdtempSync(join(tmpdir(), 'gui-next-'))
+    writeFileSync(join(folder, 'next.config.ts'), "export default { basePath: '/docs' }")
+  })
+  afterEach(() => rmSync(folder, { recursive: true, force: true }))
+
+  /** It starts, prints `lines` and is asked at `/`; `own`: the user said yes to the name before. */
+  async function printing(lines: string[], own = false) {
+    const server = await starting(folder)
+    const { said, questions } = named(server.server)
+    said.own = own
+    listening = [listener(3000)]
+    open = [3000, 443]
+    for (const line of lines) await server.print(line)
+    return { ...server, questions }
+  }
+  const at = (path: string) => asked.filter((ask) => ask.path === path)
+  const slash = () => at('/').findLast(({ url }) => url.includes('localhost'))
+
+  test('nobody is asked about the name while the page at the path is still compiled', async () => {
+    const server = await printing([NEXT, APP_URL])
+    await slash()?.answer('error-page')
+    await until(() => at('/docs').length === 1)
+    for (let i = 0; i < 3; i++) {
+      wait(4000)
+      await server.look()
+    }
+    expect(server.questions).toEqual([])
+    expect(server.found()).toBeNull()
+    await at('/docs').at(-1)?.answer('page')
+    expect(server.found()).toBe('http://localhost:3000/docs')
+    expect(server.questions).toEqual([])
+  })
+
+  for (const [name, answer] of [
+    ['there’s no page at the path either', 'error-page'],
+    ['the path has had its time', 'slow'],
+  ] as const)
+    test(`the question comes at once when ${name}, and a no is enough for the 404`, async () => {
+      const server = await printing([NEXT, APP_URL])
+      await slash()?.answer('error-page')
+      await until(() => at('/docs').length === 1)
+      wait(realAddress.SETTLE_MS)
+      await server.look()
+      expect(server.questions).toEqual([])
+      // No clock moves from here on: the name's own time ran meanwhile.
+      await at('/docs')[0]?.answer(answer)
+      expect(at('/docs')).toHaveLength(1)
+      expect(server.questions.map(({ url }) => url)).toEqual(['https://myapp.test/'])
+      expect(server.found()).toBeNull()
+      await server.questions[0]?.answer(false)
+      expect(server.found()).toBe('http://localhost:3000/')
+    })
+
+  test('nor before `/` has answered at all, however long that takes to compile', async () => {
+    const server = await printing([NEXT, APP_URL])
+    wait(3500)
+    await server.look()
+    expect(server.questions).toEqual([])
+    expect(server.found()).toBeNull()
+    await slash()?.answer('page')
+    expect(server.found()).toBe('http://localhost:3000/')
+    expect(server.questions).toEqual([])
+  })
+
+  test('nor before a port that opens long after the name was printed', async () => {
+    const server = await starting(folder)
+    const { questions } = named(server.server)
+    await server.print(APP_URL)
+    wait(2000)
+    listening = [listener(3000)]
+    await server.look()
+    wait(1000)
+    await server.look()
+    expect(questions).toEqual([])
+    await slash()?.answer('page')
+    expect(server.found()).toBe('http://localhost:3000/')
+    expect(questions).toEqual([])
+  })
+
+  test('a port only for websockets doesn’t hold the question back', async () => {
+    const server = await printing([APP_URL])
+    await slash()?.answer('socket')
+    wait(realAddress.SETTLE_MS)
+    await server.look()
+    expect(server.questions).toHaveLength(1)
+  })
+
+  test('one that prints only a name is found at its path without a question', async () => {
+    const server = await printing([NAMED])
+    await slash()?.answer('error-page')
+    await until(() => at('/docs').length === 1)
+    await at('/docs')[0]?.answer('page')
+    expect(server.found()).toBe('http://localhost:3000/docs')
+    expect(server.questions).toEqual([])
+  })
+
+  test('also when `/` takes long to say that it has no page', async () => {
+    const server = await printing([NAMED])
+    await slash()?.late()
+    await until(() => at('/docs').length === 1)
+    wait(realAddress.SETTLE_MS)
+    await server.look()
+    expect(server.found()).toBeNull()
+    await at('/docs')[0]?.answer('page')
+    expect(server.found()).toBe('http://localhost:3000/docs')
+    expect(server.questions).toEqual([])
+  })
+
+  test('an app at the name is shown at the path too, after a yes', async () => {
+    const server = await printing([NEXT, APP_URL])
+    await slash()?.answer('error-page')
+    await until(() => at('/docs').length === 1)
+    await at('/docs')[0]?.answer('error-page')
+    wait(realAddress.SETTLE_MS)
+    await server.look()
+    asked = []
+    await server.questions[0]?.answer(true)
+    await until(() => asked.length === 1)
+    await asked[0]?.answer('error-page', 404)
+    await until(() => at('/docs').length === 1)
+    expect(at('/docs')[0]).toMatchObject({ url: 'https://myapp.test/', host: '127.0.0.1' })
+    // Its 404 has had its moment, and still waits for the path.
+    wait(realAddress.SETTLE_MS + 1)
+    await until(() => at('/').length === 2)
+    await at('/')[1]?.answer('error-page', 404)
+    expect(server.found()).toBeNull()
+    await at('/docs')[0]?.answer('page')
+    await until(() => at('/').length === 3)
+    await at('/')[2]?.answer('error-page', 404)
+    expect(server.found()).toBe('https://myapp.test/docs')
+    expect(server.gotPage()).toBe(true)
+  })
+
+  test('and at once if the yes was given before; a proxy still waiting for it says nothing', async () => {
+    const server = await printing([APP_URL], true)
+    await until(() => asked.some(({ url }) => url.includes('myapp.test')))
+    const app = () => at('/').findLast(({ url }) => url.includes('myapp.test'))
+    await app()?.answer('error-page', 502)
+    const count = at('/').length
+    await until(() => at('/').length > count)
+    expect(at('/docs')).toEqual([])
+    await app()?.answer('error-page', 404)
+    await until(() => at('/docs').length === 1)
+    await at('/docs')[0]?.answer('page')
+    const later = at('/').length
+    await until(() => at('/').length > later)
+    await app()?.answer('error-page', 404)
+    expect(server.found()).toBe('https://myapp.test/docs')
+  })
+
+  for (const [name, kind] of [
+    ['is slow to answer', 'slow'],
+    ['has only a 404, and said so late', 'error-page'],
+  ] as const)
+    test(`an app at the name is shown at the path too when \`/\` ${name}`, async () => {
+      const server = await printing([APP_URL], true)
+      const app = () => at('/').findLast(({ url }) => url.includes('myapp.test'))
+      await until(() => !!app())
+      wait(4000)
+      await app()?.answer(kind)
+      await until(() => at('/docs').length === 1)
+      expect(server.found()).toBeNull()
+      await at('/docs')[0]?.answer('page')
+      const count = at('/').length
+      await until(() => at('/').length > count)
+      await app()?.answer(kind)
+      expect(server.found()).toBe('https://myapp.test/docs')
+      expect(server.gotPage()).toBe(true)
+    })
+
+  test('a name whose page is slow is shown at once when there’s no path in a config', async () => {
+    rmSync(join(folder, 'next.config.ts'))
+    const server = await printing([APP_URL], true)
+    const app = () => at('/').findLast(({ url }) => url.includes('myapp.test'))
+    await until(() => !!app())
+    wait(4000)
+    await app()?.answer('slow')
+    await until(() => server.found() !== null)
+    expect(server.found()).toBe('https://myapp.test/')
+    expect(asked.filter(({ url }) => url.includes('myapp.test'))).toHaveLength(1)
+  })
+
+  test('with no page there either, what the name has is shown as before', async () => {
+    const server = await printing([APP_URL], true)
+    const app = () => at('/').findLast(({ url }) => url.includes('myapp.test'))
+    await until(() => !!app())
+    await app()?.answer('error-page', 404)
+    await until(() => at('/docs').length === 1)
+    await at('/docs')[0]?.answer('error-page')
+    wait(realAddress.SETTLE_MS + 1)
+    const count = at('/').length
+    await until(() => at('/').length > count)
+    await app()?.answer('error-page', 404)
+    expect(server.found()).toBe('https://myapp.test/')
+    expect(server.gotPage()).toBe(false)
+  })
 })

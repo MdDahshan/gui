@@ -1,5 +1,6 @@
 import { isIP } from 'node:net'
 import { isLoopback } from './loopback'
+import { isOwnName, type OwnNames } from './own-names'
 import { validateTailscaleHost } from './tailscale'
 
 /**
@@ -209,9 +210,14 @@ export function parseRemotePreviewUrl(
 /**
  * Whether `url` is allowed as the previewed app page:
  * - For a remote preview tab (`remoteOrigin` set): ONLY http(s) URLs with exact origin equality.
- * - For a local project/canvas (`remoteOrigin` unset): strictly loopback (`isLoopback`).
+ * - For a local project/canvas (`remoteOrigin` unset): loopback (`isLoopback`), or a name the user
+ *   said is that project's own app (`ownNames`; a canvas and a remote tab have none).
  */
-export function isAllowedAppUrl(url: string | undefined, remoteOrigin?: string | null): boolean {
+export function isAllowedAppUrl(
+  url: string | undefined,
+  remoteOrigin?: string | null,
+  ownNames?: OwnNames,
+): boolean {
   if (!url) return false
   if (remoteOrigin) {
     try {
@@ -224,5 +230,5 @@ export function isAllowedAppUrl(url: string | undefined, remoteOrigin?: string |
       return false
     }
   }
-  return isLoopback(url)
+  return isLoopback(url) || isOwnName(url, ownNames)
 }

@@ -10,6 +10,11 @@ export interface MapRequest {
   since?: number
   /** Asks something else of the script: whether it's built from a source (`isBuiltFrom`) */
   build?: Build
+  /**
+   * What main has read already, by its address, for an app at a name such as https://myapp.test:
+   * the worker, which trusts no certificate but Node.js's, fetches nothing itself then.
+   */
+  given?: Record<string, string>
 }
 
 /** Code that runs in the page, and the file it should be of */

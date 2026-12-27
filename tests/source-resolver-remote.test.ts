@@ -1,9 +1,10 @@
 import { expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { SourceMapGenerator } from 'source-map-js'
 import {
+  fetchGiven,
   fetchText,
   isAllowedSourceMapUrl,
   isBuiltFrom,
@@ -336,4 +337,47 @@ test('whether a script is built from a file, with some code in it', async () => 
   expect(await ask(script + map(undefined))).toBe(false)
   expect(await ask(script)).toBe(false)
   expect(await ask(script + map(['the file']), 500)).toBe(false)
+})
+
+test('an app at a name of its own has its scripts and maps read for it, from its own address only', async () => {
+  const app = 'https://myapp.test'
+  const root = mkdtempSync(join(realpathSync(tmpdir()), 'gui-named-source-'))
+  try {
+    mkdirSync(join(root, 'src'))
+    writeFileSync(join(root, 'src', 'App.tsx'), 'export const App = () => null\n')
+    const has: Record<string, string> = {
+      [`${app}/build/app.js`]: 'draw()\n//# sourceMappingURL=app.js.map',
+      [`${app}/build/app.js.map`]: makeSourceMap('../src/App.tsx', 1, 0),
+      [`${app}/build/away.js`]: 'draw()\n//# sourceMappingURL=https://evil.example/app.js.map',
+    }
+    const asked: string[] = []
+    const read = async (url: string) => {
+      asked.push(url)
+      return has[url] ?? null
+    }
+    const at = (url: string) => ({ url, line: 1, column: 1 })
+    expect(await resolveFrame(at(`${app}/build/app.js`), root, app, { read })).toMatchObject({
+      file: 'src/App.tsx',
+      line: 1,
+      approximate: false,
+    })
+    expect(asked).toEqual([`${app}/build/app.js`, `${app}/build/app.js.map`])
+
+    asked.length = 0
+    expect(await resolveFrame(at(`${app}/build/away.js`), root, app, { read })).toBeNull()
+    expect(await resolveFrame(at('https://other.test/app.js'), root, app, { read })).toBeNull()
+    expect(await resolveFrame(at(`${app}:9000/build/app.js`), root, app, { read })).toBeNull()
+    // Without the user's yes (`read`), a name's scripts are any website's.
+    expect(await resolveFrame(at(`${app}/build/app.js`), root, app)).toBeNull()
+    expect(asked).toEqual([`${app}/build/away.js`])
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('the worker answers with what was read for it, and fetches nothing else', async () => {
+  const given = fetchGiven({ 'https://myapp.test/a.js': 'code' })
+  expect(await fetchText('https://myapp.test/a.js', 'https://myapp.test', given)).toBe('code')
+  expect(await fetchText('https://myapp.test/b.js', 'https://myapp.test', given)).toBeNull()
+  expect(await fetchText('https://myapp.test/toString', 'https://myapp.test', given)).toBeNull()
 })

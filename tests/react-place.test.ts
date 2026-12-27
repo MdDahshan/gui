@@ -6,7 +6,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { type PlaceFacts, placeNow } from '../src/main/react-place'
 import type { Build } from '../src/main/source-map-protocol'
 import { isBuiltFrom } from '../src/main/source-map-worker'
-import type { StackFrame } from '../src/main/source-resolver'
+import type { ReadFromApp, StackFrame } from '../src/main/source-resolver'
 
 const FILE = 'src/App.jsx'
 /** What the dev server makes of the file; it can lag behind the save. */
@@ -274,5 +274,64 @@ describe('in a Vue file', () => {
     expect(await place({ file, url: '_nuxt/pages/index.vue' })).toEqual([5, 3, false])
     expect(asked).toEqual([`${origin}/_nuxt/pages/index.vue`])
     expect(await place({ file, url: '_nuxt/other/index.vue' })).toEqual([5, 3, true])
+  })
+})
+
+describe('for an app at a name of its own (https://myapp.test)', () => {
+  const app = 'https://myapp.test'
+  const script = `${app}/${FILE}`
+  let answers: Record<string, string> = {}
+  const read: ReadFromApp = async (url) => {
+    asked.push(url)
+    return answers[url] ?? null
+  }
+  /** The place React gave, mapped, once a hot update brought the file as just saved. */
+  async function place(reader?: ReadFromApp) {
+    const saved = save()
+    asked.length = 0
+    const map = { version: 3, sources: ['App.jsx'], sourcesContent: [SOURCE], mappings: '' }
+    answers = {
+      [script]: `import x\n${served.code}\n//# sourceMappingURL=App.jsx.map`,
+      [`${script}.map`]: JSON.stringify(map),
+    }
+    const url = `${script}?t=${saved + 5}`
+    const at = () =>
+      placeNow(
+        { file: FILE, line: 4, column: 7, approximate: false },
+        { url, line: 9, column: 1, functionName: 'App' },
+        { projectRoot, origin: app, owner: 'App', read: reader },
+        {
+          since: saved - 60_000,
+          scripts: [{ url: script, at: saved - 60_000 }],
+          code: served.code,
+          last: true,
+          look: null,
+          places: [],
+          near: [],
+        },
+      )
+    return at
+  }
+
+  test('the script and its map are read by `read`, and make the line exact', async () => {
+    const at = await place(read)
+    expect(await at()).toMatchObject({ line: 4, approximate: false })
+    expect(asked).toEqual([script, `${script}.map`])
+  })
+
+  test('a map at another address isn’t asked for', async () => {
+    const at = await place(read)
+    answers[script] = `${served.code}\n//# sourceMappingURL=https://evil.example/App.jsx.map`
+    expect(await at()).toMatchObject({ line: 4, approximate: true })
+    expect(asked).toEqual([script])
+  })
+
+  test('nothing is read once the name leads elsewhere, or without the user’s yes', async () => {
+    const at = await place(async () => null)
+    expect(await at()).toMatchObject({ line: 4, approximate: true })
+    const fetched = spyOn(globalThis, 'fetch')
+    expect(await (await place())()).toMatchObject({ line: 4, approximate: true })
+    expect(fetched).not.toHaveBeenCalled()
+    fetched.mockRestore()
   })
 })

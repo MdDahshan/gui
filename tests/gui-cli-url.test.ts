@@ -130,6 +130,12 @@ describe.skipIf(process.platform === 'win32')('bin/gui --url and worktree detect
       expect(await readArgs()).toEqual(['--gui-url=localhost:4006', mainRepo])
     })
 
+    test('passes a name such as myapp.test on to Gui, which looks it up and asks', async () => {
+      const { wtRepo, subDir } = setupRepoWithWorktree()
+      runGui(['--url', 'https://myapp.test/admin'], subDir)
+      expect(await readArgs()).toEqual(['--gui-url=https://myapp.test/admin', wtRepo])
+    })
+
     test('accepts uppercase loopback URLs', async () => {
       const { wtRepo, subDir } = setupRepoWithWorktree()
       runGui(['--url', 'HTTP://LOCALHOST:4006'], subDir)
@@ -163,6 +169,10 @@ describe.skipIf(process.platform === 'win32')('bin/gui --url and worktree detect
         `--gui-log-file=${join(root, 'dev.log')}`,
         root,
       ])
+      // A name goes to Gui, which looks it up and asks about it (tab.ts `nameSettled`).
+      expect(open(['--url', 'https://myapp.test/admin'])).toContain(
+        '--gui-url=https://myapp.test/admin',
+      )
       expect(open([])).toEqual(['-b', 'dev.gui.app', root])
     },
   )
@@ -176,8 +186,10 @@ describe.skipIf(process.platform === 'win32')('bin/gui --url and worktree detect
         return String((error as { stderr?: string }).stderr ?? '')
       }
     }
-    expect(fail(['--url', 'http://example.com:4006'])).toContain('gui_open_url')
-    expect(fail(['--url', 'http://127.0.0.1.evil.com:4006'])).toContain('gui_open_url')
+    expect(fail(['--url', 'http://my-laptop.tail1234.ts.net:4006'])).toContain('gui_open_url')
+    expect(fail(['--url', 'http://192.168.1.20:4006'])).toContain('gui_open_url')
+    expect(fail(['--url', 'https://user@myapp.test'])).toContain('gui_open_url')
+    expect(fail(['--url', 'https://myapp..test'])).toContain('gui_open_url')
     expect(fail(['--url', 'http://localhost:80@evil.com'])).toContain('gui_open_url')
     expect(fail(['--url', 'http://127.0.0.2:4006'])).toContain('gui_open_url')
     expect(fail(['--url'])).toContain('--url')

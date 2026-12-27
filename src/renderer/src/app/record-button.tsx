@@ -359,6 +359,7 @@ export function RecordButton({
             next.project?.root !== state.project?.root ||
             !next.preview.selectable ||
             !next.preview.visible ||
+            next.nameQuestion !== null ||
             // It records the user's app: a website the agent opens over it ends the clip there.
             next.preview.website !== null
           )

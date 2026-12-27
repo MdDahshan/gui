@@ -362,12 +362,17 @@ export function killUtility(child: UtilityProcess) {
   if (!utilities.has(child)) return
   // Still starting, it has no pid, and Electron's own kill does nothing.
   if (child.pid === undefined) child.once('spawn', () => killUtility(child))
-  else {
-    try {
-      process.kill(child.pid, 'SIGKILL')
-    } catch {
-      // already gone
-    }
+  else endOwnProcess(child.pid)
+}
+
+/** Ends one of Gui's own helper processes at once: a utility's, or a page's (its renderer). */
+export function endOwnProcess(pid: number) {
+  // 0 is Gui's whole process group.
+  if (pid <= 0 || pid === process.pid) return
+  try {
+    process.kill(pid, 'SIGKILL')
+  } catch {
+    // already gone
   }
 }
 

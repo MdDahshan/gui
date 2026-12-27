@@ -1182,6 +1182,40 @@ test('gui_open_url opens a remote preview tab, rejects invalid/public URLs, and 
   }
 })
 
+test('gui_open_url with a name on this computer opens the project it serves, never a remote tab', async () => {
+  const project = opening('Local Shop', 'project', undefined, 'tab-local')
+  const requests: unknown[] = []
+  const harness = await start({
+    target: null,
+    tailscaleHost: 'mac-studio.tail1234.ts.net',
+    opener: {
+      list: async () => [],
+      open: async (request) => {
+        requests.push({ ...request, signal: undefined })
+        return project.target
+      },
+    },
+  })
+  const refused = await callTool(harness, 'gui_open_url', { url: 'https://myapp.test' })
+  expect(refused.isError).toBe(true)
+  expect(refused.text).toContain('`root`')
+  expect(requests).toEqual([])
+
+  const opened = await callTool(harness, 'gui_open_url', {
+    url: 'https://myapp.test',
+    root: '/work/shop',
+  })
+  expect(opened.isError).toBeFalsy()
+  expect(requests).toEqual([{ folder: '/work/shop', address: 'https://myapp.test/' }])
+
+  // Tailscale's names are another computer's, with a folder or not.
+  await callTool(harness, 'gui_open_url', {
+    url: 'http://hp-server.tail1234.ts.net:5173',
+    root: '/work/shop',
+  })
+  expect(requests.at(-1)).toMatchObject({ url: 'http://hp-server.tail1234.ts.net:5173/' })
+})
+
 test('gui_open_url over Tailscale blocks Gui’s own host, loopback URLs, and foreign tailnets', async () => {
   const selfHost = 'mac-studio.tail1234.ts.net'
   const remoteTab = opening(
@@ -1207,7 +1241,7 @@ test('gui_open_url over Tailscale blocks Gui’s own host, loopback URLs, and fo
   })
   harness.extraHosts = [selfHost, `${selfHost}:${harness.port}`]
 
-  const callViaTailscale = (url: string) =>
+  const callViaTailscale = (url: string, root?: string) =>
     new Promise<{ isError: boolean; text: string }>((resolve, reject) => {
       const req = httpRequest(
         {
@@ -1247,7 +1281,7 @@ test('gui_open_url over Tailscale blocks Gui’s own host, loopback URLs, and fo
           jsonrpc: '2.0',
           id: ++id,
           method: 'tools/call',
-          params: { name: 'gui_open_url', arguments: { url } },
+          params: { name: 'gui_open_url', arguments: { url, root } },
         }),
       )
     })
@@ -1260,6 +1294,11 @@ test('gui_open_url over Tailscale blocks Gui’s own host, loopback URLs, and fo
   const ipLoopbackAttempt = await callViaTailscale('http://127.0.0.1:5432/')
   expect(ipLoopbackAttempt.isError).toBe(true)
   expect(ipLoopbackAttempt.text).toContain('cannot open loopback URLs')
+
+  // Nor a name on it, for a project there: what it leads to is this computer's too.
+  const namedAttempt = await callViaTailscale('https://myapp.test/', '/work/shop')
+  expect(namedAttempt.isError).toBe(true)
+  expect(namedAttempt.text).toContain('cannot open addresses on Gui’s machine')
 
   const selfAttempt = await callViaTailscale(`https://${selfHost.toUpperCase()}.:5432/`)
   expect(selfAttempt.isError).toBe(true)

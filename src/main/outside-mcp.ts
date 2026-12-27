@@ -22,6 +22,7 @@ import {
 } from './mcp-server'
 import { type FeedbackCallback, parseFeedbackCallbackUrl } from './outside-feedback'
 import type { OpenRequest } from './outside-open'
+import { nameIn } from './own-names'
 import { describeSelection } from './prompt'
 import { parseRemotePreviewUrl } from './remote-url'
 
@@ -441,6 +442,19 @@ export function describeTarget(
   return lines.join('\n')
 }
 
+/**
+ * The name in `url` when it's one such as myapp.test, which only the user can say is their app
+ * (own-names.ts): nothing `parseRemotePreviewUrl` takes, a Tailscale name above all.
+ */
+function nameOnThisComputer(url: string, tailscaleHost: string | null | undefined): string | null {
+  try {
+    parseRemotePreviewUrl(url, { tailscaleHost })
+    return null
+  } catch {
+    return nameIn(url.trim())
+  }
+}
+
 export const OUTSIDE_INSTRUCTIONS = `Gui is a ${IS_MAC ? 'Mac' : 'desktop'} app for designing real interfaces. Tools act on the focused Gui window (or pass \`tabId\` from \`gui_list\`/\`gui_status\` without changing focus). Call \`gui_status\` first (or \`gui_list\` with nothing open).
 Open a local folder/canvas with \`gui_open\`, or a remote dev server over Tailscale/loopback with \`gui_open_url\` (for Vite/Astro, prefer your Tailscale IP \`http://100.x.x.x:<port>\` or add \`'.ts.net'\` to \`server.allowedHosts\`). Close agent-opened tabs with \`gui_close_tab\`.
 Canvas: HTML frames in \`frames/<id>.html\`; manage layout with \`canvas_*\`. Project/remote: live app preview via \`preview_*\`.
@@ -696,13 +710,15 @@ export function buildOutsideServer({ McpServer }: Sdk, context: OutsideBuildCont
     {
       title: 'Open a remote dev server URL in Gui',
       description:
-        "Open a remote dev server URL (Tailscale `*.ts.net`, `100.64.0.0/10`, `fd7a:115c:a1e0::/48`, or loopback) in an isolated tab (reuses open tab for same origin; asks consent on first origin). For Vite/Astro, prefer Tailscale IP (`http://100.x.x.x:<port>`) or add `'.ts.net'` to `server.allowedHosts`. Returns gui_status output with `Tab:`.",
+        "Open a remote dev server URL (Tailscale `*.ts.net`, `100.64.0.0/10`, `fd7a:115c:a1e0::/48`, or loopback) in an isolated tab (reuses open tab for same origin; asks consent on first origin). For Vite/Astro, prefer Tailscale IP (`http://100.x.x.x:<port>`) or add `'.ts.net'` to `server.allowedHosts`. For a local project served on this computer by name (Laravel Herd, Valet, DDEV: `https://myapp.test`), pass its folder as `root`: it opens in that project's tab, once the user confirms the address is their own app. Returns gui_status output with `Tab:`.",
       inputSchema: {
         url: z
           .string()
           .min(1)
           .max(2048)
-          .describe('Tailscale or loopback http(s) URL of the dev server'),
+          .describe(
+            'Tailscale or loopback http(s) URL of the dev server, or a local name with `root`',
+          ),
         title: z
           .string()
           .min(1)
@@ -714,7 +730,9 @@ export function buildOutsideServer({ McpServer }: Sdk, context: OutsideBuildCont
           .min(1)
           .max(4096)
           .optional()
-          .describe('Optional remote folder path metadata (not read locally)'),
+          .describe(
+            'Optional remote folder path metadata (not read locally); for a local name, the full path of the project it serves',
+          ),
         feedbackUrl: FEEDBACK_URL_SCHEMA,
         feedbackToken: FEEDBACK_TOKEN_SCHEMA,
       },
@@ -735,6 +753,25 @@ export function buildOutsideServer({ McpServer }: Sdk, context: OutsideBuildCont
     }) => {
       try {
         const selfTailscale = context.tailscaleHost?.()
+        const named = nameOnThisComputer(url, selfTailscale)
+        if (named) {
+          if (context.remoteRequest)
+            throw new Error(
+              'Remote Tailscale callers cannot open addresses on Gui’s machine. Pass your machine’s Tailscale URL instead.',
+            )
+          if (!root)
+            throw new Error(
+              `${named} is neither localhost nor a Tailscale address. If it's a name on this computer for a local project's app (Laravel Herd, Valet, DDEV), pass that project's full path as \`root\`: Gui then asks the user once whether it's their own.`,
+            )
+          const feedbackCallback = parseOptionalFeedbackCallback(feedbackUrl, feedbackToken)
+          const opened = await context.opener.open({
+            folder: root,
+            address: new URL(url.trim()).href,
+            ...(feedbackCallback ? { feedbackCallback } : {}),
+            ...(context.requestSignal ? { signal: context.requestSignal } : {}),
+          })
+          return text(describeTarget(opened, hostInfo()))
+        }
         const parsed = parseRemotePreviewUrl(url, { tailscaleHost: selfTailscale })
         if (context.remoteRequest && !parsed.isTailscale) {
           throw new Error(

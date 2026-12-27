@@ -29,7 +29,7 @@ print_skill() {
 name: open-in-gui
 description: Open the project or dev server you're working on in Gui, the desktop app for building web apps with agents. Use when the user says "open it in Gui", "open this in gui for me", "show me in Gui", "pull it up in Gui", or asks to see the app/project/worktree/URL you just worked on in Gui.
 metadata:
-  gui-skill: "5"
+  gui-skill: "6"
 ---
 <!-- Installed by Gui. Remove it with "gui skill remove" or Gui > Remove Agent Skill. -->
 
@@ -63,6 +63,7 @@ Gui opens a folder as a project, starts its dev server itself, and shows the pre
    gui --url http://127.0.0.1:4006
    gui --url http://127.0.0.1:4006/marketplace/funds --log-file log/dev.log
    ```
+   A local name from Laravel Herd, Valet or DDEV (such as `https://myapp.test`) works too. Gui asks the user once whether it's their own app; only they can answer.
    With `--url`, omitting the folder automatically resolves the current checkout or linked worktree root via `git rev-parse --show-toplevel`.
 4. **Report back in one line:** which folder you opened and which branch it's on (`git branch --show-current`). If the folder is already open in Gui, its tab is brought forward. The command returns right away and can't confirm the app finished loading, so don't claim it did.
 
@@ -284,7 +285,9 @@ case "${1:-}" in
     ;;
 esac
 
-is_loopback_url() {
+# An address on this computer, or a name that may lead here (https://myapp.test): Gui itself looks
+# that up, refuses one that leads elsewhere, and asks whether it's the user's own app.
+is_local_url() {
   raw=$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')
   case "$raw" in
     http://* | https://*) rest="${raw#*://}" ;;
@@ -313,6 +316,11 @@ is_loopback_url() {
     \[::1\] | localhost | 127.0.0.1 | 0.0.0.0) return 0 ;;
     .localhost | *..localhost) return 1 ;;
     *.localhost) return 0 ;;
+    .* | *. | *..* | *.ts.net | *[!a-z0-9._-]*) return 1 ;;
+  esac
+  # A name's last part has a letter; a number is another computer's address.
+  case "${host##*.}" in
+    *[a-z]*) return 0 ;;
     *) return 1 ;;
   esac
 }
@@ -390,8 +398,8 @@ if [ -n "$log_file" ] && [ -z "$attach_url" ]; then
   exit 1
 fi
 
-if [ -n "$attach_url" ] && ! is_loopback_url "$attach_url"; then
-  echo "gui: --url must be on this computer (like http://localhost:4006). For a remote server, run 'gui mcp' and call gui_open_url." >&2
+if [ -n "$attach_url" ] && ! is_local_url "$attach_url"; then
+  echo "gui: --url must be on this computer (like http://localhost:4006 or https://myapp.test). For a remote server, run 'gui mcp' and call gui_open_url." >&2
   exit 1
 fi
 

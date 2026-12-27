@@ -2,7 +2,12 @@ import { createHash } from 'node:crypto'
 import { readFile, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { Build } from './source-map-protocol'
-import { isBuiltFrom, type SourceLocation, type StackFrame } from './source-resolver'
+import {
+  isBuiltFrom,
+  type ReadFromApp,
+  type SourceLocation,
+  type StackFrame,
+} from './source-resolver'
 import { findInTemplate, findWritten, type Look, lineAndColumn } from './written-tag'
 
 /** What the page says beside a place in the code: how far to trust it. Untrusted. */
@@ -31,6 +36,8 @@ interface PlaceOptions {
   origin: string | null
   /** The component that drew it, by name */
   owner?: string
+  /** The app is at a name of its own (`ResolveOptions.read`) */
+  read?: ReadFromApp
   /** For tests without a worker */
   builtFrom?: typeof isBuiltFrom
 }
@@ -54,7 +61,7 @@ const LINES_ON_TOP = [0, 19, 3]
 export async function placeNow(
   found: SourceLocation,
   frame: StackFrame | null,
-  { projectRoot, origin, owner, builtFrom = isBuiltFrom }: PlaceOptions,
+  { projectRoot, origin, owner, read, builtFrom = isBuiltFrom }: PlaceOptions,
   { since, scripts, code, last, look, places, near }: PlaceFacts,
 ): Promise<SourceLocation> {
   // Code that ran on the server: what it names is what was built, with no tags in it.
@@ -89,7 +96,9 @@ export async function placeNow(
       const script = new URL(served?.url ?? encodeURI(`/${found.file}`), origin)
       return (
         script.origin === origin &&
-        isBuilt(script.href, { code, source: text }, info.ctimeMs, builtFrom)
+        isBuilt(script.href, { code, source: text }, info.ctimeMs, (at, build) =>
+          builtFrom(at, build, read),
+        )
       )
     }
     // React's own numbers in that code, in the file's lines

@@ -41,6 +41,7 @@ import {
   type DrawnElement,
   normalizeSourcePath,
   projectRelativePath,
+  type ReadFromApp,
   resolveServed,
   resolveStack,
   type StackFrame,
@@ -1013,6 +1014,8 @@ export class Inspector extends EventEmitter<InspectorEvents> {
       screenshot?: boolean
       remote?: boolean
       allowedOrigin?: string
+      /** The app is at a name of its own (`ResolveOptions.read`) */
+      read?: ReadFromApp
       /** false: read what React has now, for an element already waited for */
       waitForReact?: boolean
       /** A monorepo's root, when `projectRoot` is the app's folder */
@@ -1059,6 +1062,7 @@ export class Inspector extends EventEmitter<InspectorEvents> {
       ? await locateSource(react, projectRoot, devOrigin, {
           remote,
           allowedOrigin: options.allowedOrigin,
+          read: options.read,
           repoRoot: options.repoRoot,
           servedTag: options.served === false ? undefined : described.node.localName,
         })
@@ -1998,6 +2002,7 @@ export async function locateSource(
   options: {
     remote?: boolean
     allowedOrigin?: string
+    read?: ReadFromApp
     repoRoot?: string
     /** The element's tag: its source may be asked of the app's server */
     servedTag?: string
@@ -2006,12 +2011,13 @@ export async function locateSource(
   if (!react) return null
   const { debugSource, debugStack, vueFile, servedStack, drawn, facts, componentStack } = react
   const remote = options.remote === true
+  const { servedTag: tag, repoRoot, read } = options
   const check = (found: SourceLocation, frame: StackFrame | null) => {
     if (remote || !projectRoot) return found
     // The page's own objects can throw: then nothing says which drawing the place is of.
     if (!facts) return { ...found, approximate: true }
-    const options = { projectRoot, origin: devOrigin, owner: componentStack[0] }
-    return placeNow(found, frame, options, facts)
+    const app = { projectRoot, origin: devOrigin, owner: componentStack[0], read }
+    return placeNow(found, frame, app, facts)
   }
   const inFile = debugSource?.fileName ?? vueFile
   if (inFile) {
@@ -2022,9 +2028,8 @@ export async function locateSource(
     }
   }
   if (!debugStack) return null
-  const { servedTag: tag, repoRoot } = options
   if (servedStack && drawn && tag && projectRoot && devOrigin && !remote) {
-    const from = { projectRoot, repoRoot, origin: devOrigin, drawn: { ...drawn, tag } }
+    const from = { projectRoot, repoRoot, origin: devOrigin, drawn: { ...drawn, tag }, read }
     const served = await resolveServed(unwrapServed(servedStack), from)
     if (served) return served
   }
@@ -2033,6 +2038,7 @@ export async function locateSource(
     allowedOrigin: options.allowedOrigin,
     since: facts?.since,
     check,
+    read,
   })
 }
 

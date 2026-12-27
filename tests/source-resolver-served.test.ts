@@ -497,6 +497,26 @@ describe('a pick is as it was before, whatever the app’s server does', () => {
       expect(await locateSource(react(stack), root, origin, { servedTag: 'h2' })).toEqual(HERE)
   })
 
+  test('at a name of its own the answer comes through `read`, and from nowhere else', async () => {
+    await write(BUILT, 'x')
+    const app = 'https://myapp.test'
+    const map = goodMap()
+    const asked: string[] = []
+    const reads = (answer: string | null) => async (url: string) => {
+      asked.push(url)
+      return answer
+    }
+    const pick = (read?: (url: string) => Promise<string | null>) =>
+      locateSource(react(built()), root, app, { servedTag: 'h2', read })
+    expect(await pick(reads(map))).toEqual(HERE)
+    expect(asked).toHaveLength(1)
+    expect(asked[0]).toStartWith(`${app}/__nextjs_source-map?filename=file%3A%2F%2F`)
+    // The name leads elsewhere now, or the user never said it's their app.
+    const rough = await before(built(), app)
+    expect(await pick(reads(null))).toEqual(rough)
+    expect(await pick()).toEqual(rough)
+  })
+
   test('no such address, another answer, an error, a login page, or none at all', async () => {
     await write(BUILT, 'x')
     const html = '<!doctype html><title>App</title>'

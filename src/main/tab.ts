@@ -161,6 +161,7 @@ import { Checkpoints, holdCheckout, inCheckout } from './checkpoints'
 import { openExternal } from './desktop-open'
 import { anyLoopbackOpen, DevServer } from './dev-server'
 import { type DeveloperToolsStatus, developerTools } from './developer-tools'
+import { DeviceError } from './device/driver'
 import { openExpoApp } from './device/expo'
 import { ExpoViews } from './device/expo-views'
 import type { FramePort } from './device/frames'
@@ -189,6 +190,8 @@ import { crashFailure, loadFailure } from './load-failure'
 import { sameLoopbackOrigin } from './loopback'
 import { describeTurns } from './mcp-app-tools'
 import { startMcpServer } from './mcp-server'
+import { keepAnswer } from './name-answers'
+import { type Leaving, nameGuard } from './name-guard'
 import { NODE } from './node-paths'
 import { nodeRuntime } from './node-runtime'
 import { olderNode, oldestAllowed } from './node-version'
@@ -196,6 +199,7 @@ import { isOtherLanguage } from './other-language'
 import { deliverFeedbackCallback, type FeedbackCallback } from './outside-feedback'
 import type { OutsideTarget } from './outside-mcp'
 import type { RemoteOpenSpec } from './outside-open'
+import { nameIn, nameRefusal } from './own-names'
 import { inPage } from './page-script'
 import type { ShownPhone } from './phone-tools'
 import { dedupeElementPick, FeedbackTracker, mergeSubmittedPicks } from './pick-selection'
@@ -209,9 +213,11 @@ import { PreviewMorph } from './preview-morph'
 import { PreviewPresence } from './preview-presence'
 import { PreviewTools, SETTLE_MS } from './preview-tools'
 import { Problems } from './problems'
+import { endOwnProcess } from './process'
 import { dependencyRange, detectProject, exists, LOCKFILES, startFramework } from './project'
 import { canvasFolderLabel, type ProjectCanvas, projectCanvases } from './project-canvases'
 import { retireProject, waitForRetiredProject } from './project-handoff'
+import { type AskedFor, ProjectNames } from './project-names'
 import { ProjectResources } from './project-resources'
 import type { PromptBoard, PromptGuides, PromptViewport } from './prompt'
 import { checkRemote, type PullOutcome, pullFastForward, upstreamStatus } from './pull'
@@ -366,6 +372,8 @@ const STILL_CAPTURE_MS = 500
 const TEXT_EDIT_ASK_MS = 2000
 /** The longest an agent's width check waits for the preview to resize into its viewport */
 const MORPH_WAIT_MS = 2000
+/** How long a page's process has to end (`endPage`), which takes a moment */
+const END_WAIT_MS = 5000
 /** How much of the dev server's output the agent's dev server tools return */
 const AGENT_LOG_LINES = 60
 /** Frames export at this device scale factor: as sharp as on a Retina display. */
@@ -966,6 +974,8 @@ export class ProjectTab implements ChatPanelOwner {
     /** The view of Gui's own with the keyboard, which the page's view takes as it starts over */
     keyboard?: WebContents | null
   } | null = null
+  /** The preview is blank since its page was ended (`endPage`), and nothing was asked for yet. */
+  private ended = false
   /** Watches for that in a project, once a page was asked for (`ask`) */
   private stuckPage: StuckPage | null = null
   /** The open frame loading again after that (`stopping`): its cancelled first load isn't a failure */
@@ -1076,6 +1086,7 @@ export class ProjectTab implements ChatPanelOwner {
       agentId: getPrefs().agentId,
       chatVisible: true,
       openRequest: null,
+      nameQuestion: null,
       sidebarWidth: 0,
       sidebarSide: getPrefs().chatSidebarSide,
       drawer: closedDrawer(),
@@ -1300,9 +1311,17 @@ export class ProjectTab implements ChatPanelOwner {
     }
   }
 
-  /** Whether `url` is allowed as this tab's app page (same-origin for remote; loopback for local). */
+  /**
+   * Whether `url` is allowed as this tab's app page (same-origin for remote; for a project
+   * loopback, or a name the user said is its own app).
+   */
   private isAllowedPreviewUrl(url: string | undefined) {
-    return isAllowedAppUrl(url, this.remoteOrigin)
+    return isAllowedAppUrl(url, this.remoteOrigin, this.resources.names?.names)
+  }
+
+  /** `url` is at a name the user said is this project's own app (project-names.ts). */
+  isOwnName(url: string | undefined) {
+    return this.resources.names?.own(url) ?? false
   }
 
   /** The page in this tab's preview, which only its own preload speaks for. */
@@ -1661,12 +1680,14 @@ export class ProjectTab implements ChatPanelOwner {
       if (!current()) return
       file = await claimHistoryFile(root)
       if (!resources.claim(file) || !current()) return
-      const [{ project, apps, choosing }, saved, branch] = await Promise.all([
+      const [{ project, apps, choosing }, saved, branch, names] = await Promise.all([
         resolveProject(root, lookupProjectSetting(getPrefs().apps, root) ?? null, defaultPm),
         loadHistory(file),
         this.readBranch(root),
+        this.openNames(root),
       ])
-      if (!current()) return
+      if (!current()) return names.close()
+      resources.names = names
       // Brand-new linked worktree tab: inherit the main worktree's active agent if enabled.
       let inheritedAgent: AgentId | null = null
       const mainRoot = saved ? null : mainWorktreeRoot(root)
@@ -1708,10 +1729,22 @@ export class ProjectTab implements ChatPanelOwner {
         if (!this.inExpoGo && !elsewhere) this.early.ask(url)
       })
       devServer.repair = (otherSystem) => this.packagesToRepair(devServer, otherSystem)
+      devServer.names = {
+        own: (url) => names.own(url),
+        at: async (url) => {
+          const leads = await nameGuard.leads(url)
+          return leads.to === 'here'
+            ? { host: leads.address }
+            : { refused: nameRefusal(url, leads) }
+        },
+        ask: async (url) => (await names.ask(url, 'printed')) === 'own',
+      }
       devServer.untouched = () => {
         const agent = resources.chat?.busy || this.presence.outsideActive
         const tool = this.picker.picking || this.recordingTrace || this.website || this.showsPhone
         const looking = resources.board || this.preview.webContents.isDevToolsOpened()
+        // An address of the user's is being asked about: it's theirs to open next.
+        if (names.asking) return null
         return agent || tool || looking ? null : (this.opened?.status ?? null)
       }
       this.resources.devServer = devServer
@@ -2540,7 +2573,7 @@ export class ProjectTab implements ChatPanelOwner {
    * `current` before and after each step that waits, so late work stops cleanly on close/replace.
    */
   private createPreviewTools(
-    _resources: ProjectResources,
+    resources: ProjectResources,
     current: () => boolean,
     board: BoardSession | null,
     remoteOrigin: string | null = null,
@@ -2552,6 +2585,7 @@ export class ProjectTab implements ChatPanelOwner {
       live: current,
       origins: () => this.appOrigins(),
       loopbackAliases: () => this.loopbackAliases(),
+      ownNames: () => resources.names?.names,
       remoteOrigin: () => remoteOrigin,
       elsewhere: board
         ? 'No frame is open in the preview. Open a frame with canvas_open_frame first.'
@@ -2928,6 +2962,7 @@ export class ProjectTab implements ChatPanelOwner {
     chat.on('startupFixEnd', (turn) => {
       // The agent fixed things without getting the app going again itself: Gui does.
       if (turn.status !== 'done' || this.agentRestartedAt >= turn.startedAt) return
+      if (this.state.nameQuestion) return
       if (startupFailure(this.state) || this.state.devServer.status === 'idle') {
         void this.retryStartup()
       }
@@ -3422,6 +3457,169 @@ export class ProjectTab implements ChatPanelOwner {
     if (nothing()) devServer?.offerRunning(url)
   }
 
+  /** The names that are this project's own app, for as long as it's open. */
+  private openNames(root: string) {
+    return ProjectNames.open(root, {
+      guard: nameGuard,
+      show: (nameQuestion) => {
+        if (this.disposed) return
+        // It covers the page, which mustn't get the keys meant for the card.
+        const pageFocused = nameQuestion && this.preview.webContents.isFocused()
+        if (nameQuestion && this.state.preview.selecting) void this.setSelecting(false)
+        this.patch({ nameQuestion })
+        this.layout()
+        if (pageFocused) this.host.win.webContents.focus()
+      },
+    })
+  }
+
+  /** The canvas's card: whether the address it named (`id`) is the user's own app. */
+  answerName(id: string, name: string, own: boolean) {
+    this.resources.names
+      ?.answer(id, name, own)
+      .catch((error: unknown) => console.error('[gui] couldn’t take the answer', error))
+  }
+
+  /** That card came on screen; without `id`, whatever card there is did, with its window. */
+  nameCardShown(id?: string) {
+    this.resources.names?.shown(id)
+  }
+
+  /**
+   * The user says a name is a project's app (name-guard.ts `Leaving`): what this tab has of it
+   * from before goes. A blank page's process may be that of the page before it, so it goes too.
+   * What this returns opens the page again, unless the app comes in its place.
+   */
+  async leaveName({ name, by }: Leaving): Promise<(() => void) | null> {
+    const wc = this.preview.webContents
+    if (this.previewPartition !== PREVIEW_PARTITION || wc.isDestroyed()) return null
+    const page = wc.getOSProcessId()
+    if (!page) return null
+    const asks = by !== undefined && by === this.resources.names
+    const url = wc.getURL()
+    const coming = wc.isLoading() && nameIn(this.state.preview.url) === name
+    const blank = !wc.isLoading() && (!url || url === 'about:blank')
+    const at = [wc.mainFrame, ...wc.mainFrame.framesInSubtree].filter(
+      (frame) => nameIn(frame.url) === name || nameIn(frame.origin) === name,
+    )
+    if (name === undefined ? !asks : !asks && at.length === 0 && !coming && !blank) return null
+    // A frame of another site has a process of its own, which a page there could be given next.
+    for (const pid of new Set(at.map((frame) => frame.osProcessId)))
+      if (pid !== page) endOwnProcess(pid)
+    await this.endPage()
+    const again = coming ? this.state.preview.url : url
+    if (asks || blank || !again) return null
+    return () => {
+      const { webContents } = this.preview
+      // Not over what was asked for meanwhile.
+      if (wc !== webContents || wc.isDestroyed() || wc.isLoading()) return
+      if (wc.getURL() === 'about:blank') void this.open(again)
+    }
+  }
+
+  /**
+   * Ends the preview's process and leaves a blank page in a new one: a process keeps the scripts
+   * it ran for the next page of the same site, whatever is cleared. Rejects if it doesn't end.
+   */
+  private async endPage() {
+    const wc = this.preview.webContents
+    let blank: Promise<void> | undefined
+    const open = () => {
+      blank = wc.loadURL('about:blank').catch(() => undefined)
+    }
+    wc.stop()
+    const gone = once(wc, 'render-process-gone').then(() => true)
+    // Another page asked for meanwhile takes the blank one's place (`ask`).
+    if (this.stopping) this.stopping.again = open
+    else this.stopPreview(false, open)
+    if (!(await Promise.race([gone, sleep(END_WAIT_MS, false)])))
+      throw new Error('The page before it didn’t go away')
+    await blank
+    this.ended = true
+  }
+
+  /**
+   * Loads `url` in the preview; did-fail-load reports the error state. For the page after one that
+   * was ended (`endPage`), Chromium may use the process it had already started in that one's place,
+   * if both are of the same site and it isn't gone yet. It goes a moment later, and the load with
+   * it, without a word: the preview would stay blank. So then the page is asked for once more.
+   */
+  private async open(url: string) {
+    const wc = this.preview.webContents
+    const { ended } = this
+    this.ended = false
+    await wc.loadURL(url).catch(() => undefined)
+    if (!ended) return
+    // Chromium is still clearing that process away as it says that the load is over.
+    await sleep(0)
+    if (this.disposed || wc !== this.preview.webContents || wc.isDestroyed()) return
+    if (this.stopping || this.loadFailed || this.loadDropped || wc.isLoading()) return
+    if (wc.getURL() === 'about:blank') await wc.loadURL(url).catch(() => undefined)
+  }
+
+  /**
+   * An answer about `name` was taken back in Settings: its page goes, and whatever shows the app
+   * there starts over, which asks again.
+   */
+  nameTakenBack(name: string) {
+    const { names, devServer } = this.resources
+    if (!names) return
+    const at = (url: string | null | undefined) => nameIn(url) === name
+    const wc = this.preview.webContents
+    const shown = !wc.isDestroyed() && this.isOwnName(wc.getURL()) && at(wc.getURL())
+    names.forget(name)
+    const app = devServer?.state
+    if (at(this.state.project?.custom?.url) || at(app?.url)) void this.retryStartup()
+    else if (shown && app?.status === 'running' && app.url) return void this.loadPreview(app.url)
+    if (!shown) return
+    wc.loadURL('about:blank').catch(() => undefined)
+    this.patchPreview({
+      url: null,
+      error: null,
+      visible: false,
+      selectable: false,
+      selecting: false,
+    })
+  }
+
+  /**
+   * An agent outside Gui has an address such as https://myapp.test for this project
+   * (gui_open_url): shown as "Show it" shows an app that already runs. A name the user hasn't
+   * been asked about leads to the question, and only their answer goes on from there.
+   */
+  async showNamedApp(url: string) {
+    const { names, devServer } = this.resources
+    const { project } = this.state
+    const name = nameIn(url)
+    if (!names || !devServer || !project || !name)
+      throw new Error('Gui is still opening the project. Try again in a moment.')
+    if (names.said(url) === 'website')
+      throw new Error(
+        `The user said ${name} isn't this project's app. Don't open it another way; ask them about it.`,
+      )
+    const refused = nameRefusal(url, await nameGuard.leads(url))
+    if (refused) throw new Error(refused)
+    if (names.asking && nameIn(names.asking) !== name)
+      throw new Error(
+        `The user is being asked about ${names.asking} first. Wait for their answer, then call this again.`,
+      )
+    const show = () => {
+      // As they are by then: the project may have got an app of its own while the user was asked.
+      const { project: now, setup } = this.state
+      if (devServer !== this.resources.devServer || !now) return
+      // With several to pick from nothing is started yet, so it opens as if it were typed.
+      if (setup?.apps) return void this.loadPreview(url)
+      this.outsideApp = { devServer, url, start: startKey(now) }
+      this.restartSoon()
+    }
+    if (names.own(url)) return show()
+    if (names.asking) return
+    void names.ask(url, 'given').then((said) => {
+      if (said === 'own') show()
+      else if (said === 'website') void this.loadPreview(url)
+    })
+  }
+
   /** "Show it": the preview connects to the app that already runs outside Gui. */
   showRunningApp() {
     const { project, devServer: state } = this.state
@@ -3454,6 +3652,7 @@ export class ProjectTab implements ChatPanelOwner {
   stopDevServer() {
     const devServer = this.resources.devServer
     if (!devServer) return
+    this.resources.names?.end('printed')
     this.outsideApp = null
     this.missingTool = null
     void this.stillPreview(() => devServer.stopAndWait())
@@ -3668,6 +3867,8 @@ export class ProjectTab implements ChatPanelOwner {
   }
 
   private onDevServer(state: DevServerState) {
+    // What it printed is only asked about while it starts: it has a page of its own now, or ended.
+    if (state.status !== 'starting') this.resources.names?.end('printed')
     this.watchForFix(state)
     this.sendPhoneUrl(state)
     if (state.status !== 'running') this.dropAppLoad()
@@ -3764,7 +3965,22 @@ export class ProjectTab implements ChatPanelOwner {
       shell.beep()
       return
     }
-    void this.loadPreview(url)
+    void this.openTyped(url)
+  }
+
+  /**
+   * An address the user typed. One that leads to this computer by a name of its own may be their
+   * app, as `localhost` would be: Gui asks, once, and opens it either way.
+   */
+  private async openTyped(url: string) {
+    const { names } = this.resources
+    if (names && nameIn(url)) {
+      // The card asks about it already.
+      if (names.asking && nameIn(names.asking) === nameIn(url)) return
+      if ((await names.ask(url, 'typed')) === null) return
+      if (names !== this.resources.names) return
+    } else names?.end('typed')
+    await this.loadPreview(url)
   }
 
   back() {
@@ -3900,6 +4116,10 @@ export class ProjectTab implements ChatPanelOwner {
     }
     const open: OpenApp = async (url, phone) => {
       const { project } = this.state
+      if (this.isOwnName(url)) {
+        const refused = nameRefusal(url, await nameGuard.leads(url))
+        if (refused) throw new DeviceError('open_failed', refused)
+      }
       if (!project?.expo) return openPage(url, phone)
       const driver = await openExpoApp(url, phone, project, undefined, target)
       const device = driver?.named()
@@ -4288,8 +4508,7 @@ export class ProjectTab implements ChatPanelOwner {
       const early = this.early.take(url, this.resources.devServer?.gotPage ?? false)
       // On its way since before anyone was told.
       if (early) this.patchPreview({ loading: true })
-      // did-fail-load reports the error state
-      loading = early ?? this.preview.webContents.loadURL(url).catch(() => undefined)
+      loading = early ?? this.open(url)
     })
     // Stuck behind a page that hung, that one ends with its process, and the page loads again.
     for (let last: typeof loading; last !== loading; ) {
@@ -4302,7 +4521,8 @@ export class ProjectTab implements ChatPanelOwner {
   /** The card that says the page at `url` couldn't load, and why (`failure`, a net error). */
   private showLoadFailure(url: string, failure: string) {
     // The address is the one that failed, which Try again (a reload) loads again.
-    this.patchPreview({ url, error: loadFailure(failure, url), visible: false, loading: false })
+    const error = loadFailure(failure, url, this.isOwnName(url))
+    this.patchPreview({ url, error, visible: false, loading: false })
   }
 
   /**
@@ -4567,7 +4787,8 @@ export class ProjectTab implements ChatPanelOwner {
       const origin = this.devOrigin()
       if (
         origin &&
-        (this.loopbackAliases() ? sameLoopbackOrigin(url, origin) : originOf(url) === origin)
+        (this.isOwnName(url) ||
+          (this.loopbackAliases() ? sameLoopbackOrigin(url, origin) : originOf(url) === origin))
       )
         void this.loadPreview(url)
       // In the browser only right after the user's click or key, as a pop-up rule would.
@@ -5287,6 +5508,7 @@ export class ProjectTab implements ChatPanelOwner {
       this.patchPreview({ selecting: false })
       return
     }
+    if (this.state.nameQuestion) return
     const isRemote = this.state.remote !== null
     // What's picked goes to the chat (or remoteSelection on a remote tab): an opening without
     // chat starts its held chat only for local projects/canvases.
@@ -6101,18 +6323,23 @@ export class ProjectTab implements ChatPanelOwner {
     project: ProjectInfo,
     options: { screenshot?: boolean; served?: boolean } = {},
   ) {
-    const origin = this.devOrigin()
     if (this.state.remote) {
-      return this.inspector.inspect(nodeId, this.state.remote.root, origin, {
+      return this.inspector.inspect(nodeId, this.state.remote.root, this.state.remote.origin, {
         ...options,
         remote: true,
         allowedOrigin: this.state.remote.origin,
       })
     }
     const { root, appDir } = project
-    if (!appDir) return this.inspector.inspect(nodeId, root, origin, options)
+    // At a name of its own the page's address is what counts: http may have led on to https.
+    const { url } = this.state.preview
+    const named = url && this.isOwnName(url) ? originOf(url) : null
+    const read = named ? (from: string) => this.readFromName(from) : undefined
+    const origin = named ?? this.devOrigin()
+    if (!appDir) return this.inspector.inspect(nodeId, root, origin, { ...options, read })
     const element = await this.inspector.inspect(nodeId, appRoot(project), origin, {
       ...options,
+      read,
       repoRoot: root,
     })
     if (element.source) {
@@ -6122,11 +6349,17 @@ export class ProjectTab implements ChatPanelOwner {
       }
     }
     const { source } = await this.inspector.inspect(nodeId, root, origin, {
+      read,
       screenshot: false,
       waitForReact: false,
       served: false,
     })
     return { ...element, source }
+  }
+
+  /** A script or source map of the app's, at a name the user said is it. */
+  private async readFromName(url: string) {
+    return this.isOwnName(url) ? nameGuard.read(url) : null
   }
 
   /**
@@ -6196,6 +6429,7 @@ export class ProjectTab implements ChatPanelOwner {
   /**
    * Where the agent's app tools may act: the dev server's address, and any other local
    * address it printed this run (an app that sends you from its API's port to its web one);
+   * a name the user said is the app, by http and https (a proxy sends one on to the other);
    * on a canvas, its own file server; on a remote tab, strictly its approved origin.
    */
   private appOrigins(): string[] {
@@ -6203,7 +6437,13 @@ export class ProjectTab implements ChatPanelOwner {
     const origin = this.devOrigin()
     if (this.resources.board) return origin ? [origin] : []
     const printed = this.resources.devServer?.printedOrigins() ?? []
-    return [...new Set([...(origin ? [origin] : []), ...printed])]
+    const named = this.resources.names?.list() ?? []
+    const names = named.flatMap((name) => [`https://${name}`, `http://${name}`])
+    // Shown at a port of its own (Vite's with that name as its host).
+    const { url } = this.state.preview
+    const shown = url && this.isOwnName(url) ? originOf(url) : null
+    const origins = [origin, ...printed, ...names, shown]
+    return [...new Set(origins.filter((it) => it !== null))]
   }
 
   // Chat
@@ -6451,14 +6691,10 @@ export class ProjectTab implements ChatPanelOwner {
     if (this.settingUp === devServer || setup?.dependencies === 'installing') return
     this.settingUp = devServer
     this.missingTool = null
+    // Asked again below, if this start still leads there.
+    this.resources.names?.end('start')
+    this.resources.names?.end('command')
     try {
-      if (isAttachedProject(project)) {
-        if (this.state.setup?.node) this.patchSetup({ node: null })
-        if (!(await this.confirmFolder(project, agreed))) return
-        if (devServer !== this.resources.devServer) return
-        await devServer.attach(project.custom.url, project.custom.logFile)
-        return
-      }
       const outside = this.outsideApp
       if (outside?.devServer === devServer && outside.start === startKey(project)) {
         const up = await anyLoopbackOpen(portOf(outside.url))
@@ -6466,11 +6702,19 @@ export class ProjectTab implements ChatPanelOwner {
         if (up) {
           // Trust may have been taken back since it was first shown.
           if (!(await this.confirmFolder(project, agreed))) return
-          if (devServer !== this.resources.devServer) return
+          if (!(await this.nameSettled(devServer, outside.url, 'start'))) return
           return await devServer.attach(outside.url, null, true)
         }
       }
       this.outsideApp = null
+      if (isAttachedProject(project)) {
+        if (this.state.setup?.node) this.patchSetup({ node: null })
+        if (!(await this.confirmFolder(project, agreed))) return
+        const { url, logFile } = project.custom
+        if (!(await this.nameSettled(devServer, url, 'start'))) return
+        await devServer.attach(url, logFile)
+        return
+      }
       // In WSL Gui installs and starts nothing: the card says what to run there. The user still
       // agrees to the folder first, as their agent works in it all the same. Read with the project
       // already, as it opened: a second look would show this card before the one that asks.
@@ -6528,12 +6772,16 @@ export class ProjectTab implements ChatPanelOwner {
         await devServer.startStatic(appRoot(project))
         return
       }
-      if (project.custom?.url && !project.expo) {
-        const checked = validateStartCommandUrl(project.custom.url)
+      let address = project.expo ? null : (project.custom?.url ?? null)
+      if (address) {
+        const checked = validateStartCommandUrl(address, (url) => nameIn(url) !== null)
         if ('error' in checked) return devServer.fail(checked.error)
       }
       if (!(await this.confirmScripts(project, installs, agreed))) return
       if (devServer !== this.resources.devServer) return
+      // Not their app after all: the command runs, and Gui finds what it serves.
+      if (address && this.resources.names?.said(address) === 'website') address = null
+      if (address && !(await this.nameSettled(devServer, address, 'command'))) return
       if (!allowed && !(await pickNode())) return
       this.watchStartFiles(project)
       const installed = installs.length === 0 || (await this.install(devServer, project, installs))
@@ -6554,7 +6802,7 @@ export class ProjectTab implements ChatPanelOwner {
         this.countStartFailure('command_missing', 'tool_missing')
         return devServer.fail(missing)
       }
-      await devServer.start(project.devCommand, project.custom?.url ?? null, project.expo)
+      await devServer.start(project.devCommand, address, project.expo)
     } finally {
       if (this.settingUp === devServer) this.settingUp = null
       void this.lookForRunningApp()
@@ -6570,6 +6818,36 @@ export class ProjectTab implements ChatPanelOwner {
     // Its files say what: they're looked into once the user agreed to the folder.
     if (!(await isTrusted(project.root))) return project
     return { ...project, offer: await startOffer(project) }
+  }
+
+  /**
+   * Whether the app may be at `url`: one with a name such as myapp.test only once the user said
+   * it's theirs. Otherwise the canvas asks, and their answer starts this over, or it says why the
+   * name can't be their app. An address they called a website opens as one.
+   */
+  private async nameSettled(devServer: DevServer, url: string, from: AskedFor): Promise<boolean> {
+    const current = () => devServer === this.resources.devServer
+    const { names } = this.resources
+    if (!current() || !names) return false
+    if (nameIn(url) === null || names.own(url)) return true
+    if (names.said(url) === 'website') {
+      if (this.outsideApp?.devServer === devServer) this.outsideApp = null
+      void this.loadPreview(url)
+      return false
+    }
+    const refused = nameRefusal(url, await nameGuard.leads(url))
+    if (!current()) return false
+    if (refused) {
+      devServer.fail(refused)
+      return false
+    }
+    // Nothing waits for them here: another start may come first, and ends this one's question.
+    void names.ask(url, from).then((said) => {
+      if (!said || !current()) return
+      if (typeof said === 'object') devServer.fail(said.refused)
+      else void this.setUpAndStart()
+    })
+    return false
   }
 
   /**
@@ -6959,6 +7237,7 @@ export class ProjectTab implements ChatPanelOwner {
 
   /** "Switch app…": stops the current app and asks again. */
   private showAppChooser() {
+    this.resources.names?.end()
     void this.resources.devServer?.stop()
     void this.inspector.clearHighlight()
     this.setPreviewVisible(false)
@@ -7072,6 +7351,7 @@ export class ProjectTab implements ChatPanelOwner {
       if (devServer.status === 'exited' || preview.error) return
       if (devServer.status === 'running' && this.appShown) return
       if (devServer.status === 'idle' && !this.settingUp && !this.retrying) return
+      if (this.state.nameQuestion) return
       await new Promise((resolve) => setTimeout(resolve, 300))
     }
   }
@@ -7079,6 +7359,11 @@ export class ProjectTab implements ChatPanelOwner {
   /** Re-attaches an already-open tab after `gui --url`, picking up any changed URL or log file. */
   attachFromCli(url: string) {
     this.pendingAttachUrl = url
+    this.restartSoon()
+  }
+
+  /** Starts over from the top, once a start or install under way is through. */
+  private restartSoon() {
     if (
       this.retrying ||
       (this.resources.devServer && this.settingUp === this.resources.devServer)
@@ -7153,9 +7438,11 @@ export class ProjectTab implements ChatPanelOwner {
       await saveStartCommand(project.root, null)
       return this.restartForAgent()
     }
-    const checked = input.url?.trim() ? validateStartCommandUrl(input.url) : null
+    const checked = input.url?.trim()
+      ? validateStartCommandUrl(input.url, (url) => nameIn(url) !== null)
+      : null
     if (checked && 'error' in checked) throw new Error(`${checked.error} ${REMOTE_PREVIEW_HINT}`)
-    const start = await validateStartCommand(project.root, input)
+    const start = await validateStartCommand(project.root, input, (url) => nameGuard.leads(url))
     if (start.mode === 'attach') {
       if (this.disposed) return 'The project was closed.'
       const logLine = start.logFile
@@ -7208,7 +7495,15 @@ export class ProjectTab implements ChatPanelOwner {
     if (this.state.remote) return
     const root = this.state.project?.root
     if (!root) return
-    const start = input ? await validateStartCommand(root, input) : null
+    const leads = (url: string) => nameGuard.leads(url)
+    const start = input ? await validateStartCommand(root, input, leads) : null
+    // They set an address they once said isn't their app: that's worth asking again.
+    const { names } = this.resources
+    const name = start?.url && names?.said(start.url) === 'website' ? nameIn(start.url) : null
+    if (name) {
+      await keepAnswer(root, name, null)
+      names?.forget(name)
+    }
     await saveStartCommand(root, start)
     // They wrote it: a spawn command runs without asking. Install scripts they haven't seen
     // still ask. Attaching does not run project code, so it never grants execution trust.
@@ -7906,7 +8201,8 @@ export class ProjectTab implements ChatPanelOwner {
     const { bounds, visible, emulation, frame, scale, camera } = placed
     this.viewPlacement = bounds
     this.placement = visible
-    const covered = this.host.sheetShown
+    // Gui's own question lies where the page would, and never beside it.
+    const covered = this.host.sheetShown || this.state.nameQuestion !== null
     // A phone shows in the page's place.
     const visibleShown = this.pageShown && area.width > 0 && !covered
     this.previewShown = visibleShown

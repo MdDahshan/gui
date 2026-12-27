@@ -118,6 +118,7 @@ export const Invoke = {
   deleteCustomAgent: 'settings:delete-custom-agent',
   untrustProject: 'settings:untrust-project',
   untrustRemoteOrigin: 'settings:untrust-remote-origin',
+  forgetName: 'settings:forget-name',
   resetStartCommand: 'settings:reset-start-command',
   clearRecent: 'settings:clear-recent',
   clearStorage: 'settings:clear-storage',
@@ -271,6 +272,8 @@ export const Send = {
   chooseApp: 'setup:choose-app',
   installDependencies: 'setup:install',
   agreeToStart: 'setup:agree',
+  answerName: 'setup:answer-name',
+  nameCardShown: 'setup:name-card-shown',
   createEnvFile: 'setup:create-env',
   openEnvFile: 'setup:open-env',
   openSettings: 'settings:open',
@@ -643,6 +646,10 @@ export interface GuiApi {
   installDependencies(): void
   /** The setup card's button: agrees to what `setup.consent` (this id) showed, then starts */
   agreeToStart(id: string): void
+  /** The card's answer to `nameQuestion` (this id, about this name): the user's own app, or not */
+  answerName(id: string, name: string, own: boolean): void
+  /** The card with that question is on screen: an answer counts a moment later */
+  nameCardShown(id: string): void
   /** Copies the env example to `setup.env.target`, then opens it */
   createEnvFile(): void
   openEnvFile(): void
@@ -1124,6 +1131,8 @@ export interface GuiApi {
   untrustProject(root: string): Promise<void>
   /** The remote preview origin will ask before opening again */
   untrustRemoteOrigin(origin: string): Promise<void>
+  /** Gui asks again whether `name` is the project's own app */
+  forgetName(root: string, name: string): Promise<void>
   /** The project starts with the command Gui detects again */
   resetStartCommand(root: string): Promise<void>
   clearRecent(): Promise<void>

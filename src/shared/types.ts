@@ -903,6 +903,29 @@ export interface RemotePreviewState {
 }
 
 /**
+ * An address with a name of its own, such as https://myapp.test, leads to this computer, and Gui
+ * asks once whether it's the user's app (main/project-names.ts). On the canvas, never in a page.
+ */
+export interface NameQuestion {
+  /** Sent back with the answer, so it answers exactly what the card showed */
+  id: string
+  name: string
+  /** The address it came up for */
+  url: string
+  /** What a no does: opens it as an outside website, or goes on without the address */
+  no: 'website' | 'skip'
+  /** Goes up as its window comes forward, when the card is new to the user again */
+  seen: number
+}
+
+/**
+ * How long that question is on screen before an answer counts. A click or a key within it was meant
+ * for what was there before: a question can come up at any time, also when others want it to. Main
+ * keeps this time, and so does the card, as main may be too busy to hear of a click when it's made.
+ */
+export const ANSWER_AFTER_MS = 500
+
+/**
  * An agent outside Gui asks to open a folder or remote preview URL Gui hasn't trusted yet
  * (main/outside-open.ts): the start screen asks the user before opening.
  */
@@ -955,6 +978,8 @@ export interface WindowState {
    * screen asks the user, naming it (main/outside-open.ts). Null otherwise.
    */
   openRequest: OpenRequestPrompt | null
+  /** Gui asks whether an address is the user's own app; over whatever the preview shows */
+  nameQuestion: NameQuestion | null
   /**
    * Focus mode (View → Focus Mode): the preview alone under a slim title bar. The toolbar,
    * tab strip, chat and drawer keep their state, and show again as they were when it ends.
@@ -1986,6 +2011,8 @@ export interface SettingsState {
   trustedProjects: string[]
   /** Remote preview origins approved for `gui_open_url` without asking again */
   trustedRemoteOrigins: string[]
+  /** What the user said of addresses such as myapp.test, by project (NameQuestion) */
+  ownNames: { root: string; name: string; own: boolean }[]
   /** Projects started with a command set in Gui rather than the one it detected */
   startCommands: { root: string; start: StartCommand }[]
   recentProjects: RecentProject[]

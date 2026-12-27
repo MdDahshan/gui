@@ -32,6 +32,12 @@ export interface DrawnElement {
   text: string | null
 }
 
+/**
+ * What the app answers at `url`, read as its page would read it: a name such as https://myapp.test
+ * is looked up, and its certificate trusted, by Chromium (name-guard.ts). Null when it can't be.
+ */
+export type ReadFromApp = (url: string) => Promise<string | null>
+
 export interface ResolveOptions {
   /** Exact `scheme://host[:port]` origin approved for remote source-map fetching. */
   allowedOrigin?: string
@@ -40,6 +46,8 @@ export interface ResolveOptions {
    * `realpathSync` / `stat` checks after normalizing/mapping paths.
    */
   remote?: boolean
+  /** The app's `origin` is at a name such as https://myapp.test: how scripts there are read. */
+  read?: ReadFromApp
   /** Optional mapper override for unit testing without spawning a worker. */
   map?: (
     scriptUrl: string,
@@ -219,7 +227,8 @@ export async function resolveFrame(
     const { url, line, column } = frame
     if (!Number.isInteger(line) || line < 1) return null
     const remote = options.remote === true
-    const allowedOrigin = exactOrigin(options.allowedOrigin) ?? undefined
+    const { read } = options
+    const allowedOrigin = exactOrigin(read ? origin : options.allowedOrigin) ?? undefined
 
     if (/^webpack-internal:/i.test(url)) {
       return await locate(
@@ -248,7 +257,7 @@ export async function resolveFrame(
         const found = await locate(file, 1, undefined, true, projectRoot, remote)
         return found && { ...found, swapped }
       }
-      const mapper = options.map ?? mapPosition
+      const mapper = options.map ?? (read ? mapWith(read) : mapPosition)
       const mapped =
         !origin || parsed.origin === origin
           ? await mapper(parsed.href, line, column, allowedOrigin, options.since)
@@ -334,6 +343,8 @@ export interface ServedOptions {
   /** The app's own server */
   origin: string
   drawn: DrawnElement
+  /** The app is at a name of its own (`ResolveOptions.read`) */
+  read?: ReadFromApp
   /** The server's answer, for tests without a worker */
   ask?: (url: string, line: number, column: number) => Promise<MappedPosition | null>
 }
@@ -348,7 +359,7 @@ export interface ServedOptions {
  */
 export async function resolveServed(
   stack: string,
-  { projectRoot, repoRoot, origin, drawn, ask = askServer }: ServedOptions,
+  { projectRoot, repoRoot, origin, drawn, read, ask = askWith(read) }: ServedOptions,
 ): Promise<SourceLocation | null> {
   const frames = parseStack(stack).filter((frame) => !isFrameworkFrame(frame))
   for (const { url, line, column } of frames.slice(0, MAX_ASKED)) {
@@ -616,9 +627,22 @@ function mapPosition(
     .catch(() => null)
 }
 
-/** Whether the app's server makes the script of `build.source`, with `build.code` in it. */
-export function isBuiltFrom(scriptUrl: string, build: Build): Promise<boolean> {
-  return mapWorker.run({ scriptUrl, line: 1, column: 1, build }).then(Boolean, () => false)
+/**
+ * Whether the app's server makes the script of `build.source`, with `build.code` in it. At a name
+ * of the app's own, `read` reads it, as it does for maps.
+ */
+export async function isBuiltFrom(
+  scriptUrl: string,
+  build: Build,
+  read?: ReadFromApp,
+): Promise<boolean> {
+  try {
+    const from = read && (await readScript(read, scriptUrl))
+    if (from === null) return false
+    return !!(await mapWorker.run({ scriptUrl, line: 1, column: 1, build, ...from }))
+  } catch {
+    return false
+  }
 }
 
 /** Someone is about to pick: the worker starts now, not at the first click. */
@@ -632,4 +656,46 @@ function askServer(scriptUrl: string, line: number, column: number) {
     .then((result) => result as MappedPosition | null)
     .catch(() => null)
   return Promise.race([answer, wait(SERVED_WAIT_MS, null, { ref: false })])
+}
+
+/** `askServer`, with the answer read by `read` where the app is at a name of its own. */
+const askWith =
+  (read: ReadFromApp | undefined): NonNullable<ServedOptions['ask']> =>
+  async (scriptUrl, line, column) => {
+    if (!read) return askServer(scriptUrl, line, column)
+    const answer = async () => {
+      const text = await read(scriptUrl)
+      if (text === null) return null
+      const allowedOrigin = new URL(scriptUrl).origin
+      const given = { [scriptUrl]: text }
+      const mapped = { scriptUrl, line, column, served: true, allowedOrigin, given }
+      return (await mapWorker.run(mapped)) as MappedPosition | null
+    }
+    return Promise.race([answer().catch(() => null), wait(SERVED_WAIT_MS, null, { ref: false })])
+  }
+
+/** `mapPosition`, with the script and its map read by `read`; both from the same address. */
+const mapWith =
+  (read: ReadFromApp): NonNullable<ResolveOptions['map']> =>
+  async (scriptUrl, line, column) => {
+    const from = await readScript(read, scriptUrl)
+    if (!from) return null
+    const mapped = await mapWorker.run({ scriptUrl, line, column, ...from }).catch(() => null)
+    return mapped as MappedPosition | null
+  }
+
+/** A script and the map it names, for the worker; both from the same address. */
+async function readScript(read: ReadFromApp, scriptUrl: string) {
+  const code = await read(scriptUrl)
+  if (code === null) return null
+  const allowedOrigin = new URL(scriptUrl).origin
+  const given = { [scriptUrl]: code }
+  const at = code.lastIndexOf('sourceMappingURL=')
+  const ref = /^sourceMappingURL=([^\s'"*]+)/.exec(at < 0 ? '' : code.slice(at, at + 2048))?.[1]
+  if (ref && !ref.startsWith('data:')) {
+    const map = new URL(ref, scriptUrl)
+    const text = map.origin === allowedOrigin ? await read(map.href) : null
+    if (text !== null) given[map.href] = text
+  }
+  return { allowedOrigin, given }
 }

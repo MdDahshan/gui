@@ -145,6 +145,7 @@ import { type ParsedLaunchArgs, parseLaunchArgs } from './launch-args'
 import { isLoopback, nextDevOrigin } from './loopback'
 import { preloadMcpSdk } from './mcp-server'
 import { chatWillHide, terminalWillHide } from './menu-toggles'
+import { nameGuard } from './name-guard'
 import { createProject, createProjectFromFrame, projectName } from './new-project'
 import { nodeRuntime } from './node-runtime'
 import { pathFromArgs } from './open-args'
@@ -190,6 +191,7 @@ import {
   confirmAndClear,
   deleteCustom,
   deleteViewportPreset,
+  forgetName,
   getSettings,
   isSettingsContents,
   openSettings,
@@ -881,8 +883,10 @@ function windowInFront(target = focusedWindow()) {
 }
 
 /** Shows a window the user asked for from outside Gui: out of the Dock or taskbar, and in front. */
-function bringForward({ win }: ProjectWindow) {
+function bringForward({ win, activeTab }: ProjectWindow) {
   if (win.isMinimized()) win.restore()
+  // A click on what was in front of it mustn't answer the question it shows.
+  if (!win.isFocused()) activeTab.nameCardShown()
   focusWindow(win, { steal: true })
 }
 
@@ -916,7 +920,9 @@ async function connectFromArgs(
   const { real: root } = await projectAt(folder)
   let start: Awaited<ReturnType<typeof validateStartCommand>>
   try {
-    start = await validateStartCommand(root, { mode: 'attach', ...attach })
+    // With a name such as myapp.test, the canvas asks about it (tab.ts `nameSettled`).
+    const leads = (url: string) => nameGuard.leads(url)
+    start = await validateStartCommand(root, { mode: 'attach', ...attach }, leads)
   } catch (error) {
     return refuse(error instanceof Error ? error.message : String(error))
   }
@@ -1648,6 +1654,9 @@ function registerIpc() {
   handleSettings(Invoke.untrustProject, (_event, root) =>
     isString(root) ? untrustProject(root) : undefined,
   )
+  handleSettings(Invoke.forgetName, (_event, root, name) =>
+    isString(root) && isString(name) ? forgetName(root, name) : undefined,
+  )
   handleSettings(Invoke.untrustRemoteOrigin, (_event, origin) =>
     isString(origin) ? untrustRemoteOrigin(origin) : undefined,
   )
@@ -2068,6 +2077,12 @@ function registerIpc() {
   onWindow(Send.installDependencies, (win) => win.activeTab.installDependencies())
   // What agrees to run the project's scripts: the window's own card, never the chat or preview.
   onWindow(Send.agreeToStart, (win, id) => isString(id) && win.activeTab.agreeToStart(id))
+  // The same for an address such as myapp.test: only the card says it's the user's own app.
+  onWindow(Send.answerName, (win, id, name, own) => {
+    if (isString(id) && isString(name) && typeof own === 'boolean')
+      win.activeTab.answerName(id, name, own)
+  })
+  onWindow(Send.nameCardShown, (win, id) => isString(id) && win.activeTab.nameCardShown(id))
   onWindow(Send.createEnvFile, (win) => win.activeTab.createEnvFile())
   onWindow(Send.openEnvFile, (win) => win.activeTab.openEnvFile())
 }
@@ -2093,15 +2108,15 @@ function isApprovedRemoteOriginUrl(url: string | undefined): boolean {
 function lockDownSessions() {
   const lockPreviewPartition = (
     partition: string,
-    allowOrigin: (url: string | undefined) => boolean,
+    allowOrigin: (url: string | undefined, wc: WebContents | null) => boolean,
     blockDownloads = false,
   ) => {
     const sess = session.fromPartition(partition)
-    sess.setPermissionRequestHandler((_wc, permission, callback, details) => {
-      callback(PREVIEW_PERMISSIONS.has(permission) && allowOrigin(details.requestingUrl))
+    sess.setPermissionRequestHandler((wc, permission, callback, details) => {
+      callback(PREVIEW_PERMISSIONS.has(permission) && allowOrigin(details.requestingUrl, wc))
     })
-    sess.setPermissionCheckHandler((_wc, permission, requestingOrigin) => {
-      return PREVIEW_PERMISSIONS.has(permission) && allowOrigin(requestingOrigin)
+    sess.setPermissionCheckHandler((wc, permission, requestingOrigin) => {
+      return PREVIEW_PERMISSIONS.has(permission) && allowOrigin(requestingOrigin, wc)
     })
     sess.setDevicePermissionHandler(() => false)
     sess.on('select-hid-device', (event, _details, callback) => {
@@ -2120,42 +2135,54 @@ function lockDownSessions() {
       sess.on('will-download', (event) => event.preventDefault())
     }
   }
-  lockPreviewPartition(PREVIEW_PARTITION, isLoopback)
-  // A preview pinned to 127.0.0.1 or [::1] still reaches Next.js's dev resources and HMR.
-  session.fromPartition(PREVIEW_PARTITION).webRequest.onBeforeSendHeaders(
-    {
-      urls: ['http', 'https', 'ws', 'wss'].flatMap((s) => [`${s}://127.0.0.1/*`, `${s}://[::1]/*`]),
-    },
-    (details, callback) => {
-      const { requestHeaders } = details
-      const key = Object.keys(requestHeaders).find((name) => name.toLowerCase() === 'origin')
-      const wcId = details.webContentsId
-      const expectedOrigin =
-        typeof wcId === 'number'
-          ? allTabs()
-              .map((tab) => tab.devServerOriginFor(wcId))
-              .find((origin) => origin !== undefined)
-          : undefined
-      const origin = key
-        ? nextDevOrigin(details.url, requestHeaders[key], details.initiatorOrigin, expectedOrigin)
-        : null
-      if (key && origin) requestHeaders[key] = origin
-      callback({ requestHeaders })
-    },
+  // A name the user called their app counts in that project's tab only.
+  lockPreviewPartition(
+    PREVIEW_PARTITION,
+    (url, wc) =>
+      isLoopback(url) ||
+      (wc !== null && allTabs().some((tab) => tab.ownsPreview(wc) && tab.isOwnName(url))),
   )
-  // The app's page, held back while Gui finds out whether it's the app's (early-page.ts).
-  session
-    .fromPartition(PREVIEW_PARTITION)
-    .webRequest.onHeadersReceived(
-      { urls: ['http://*/*', 'https://*/*'], types: ['mainFrame'] },
-      ({ webContentsId, url, statusCode }, callback) => {
-        const show = () => callback({})
-        const again = () => callback(askAgain(url))
-        const answer = { show, again }
-        if (!allTabs().some((tab) => tab.pageAnswered(webContentsId, url, statusCode, answer)))
-          show()
+  // Names such as myapp.test, held to this computer. A session has one listener for each of these
+  // events, so the guard has the preview's own with it.
+  nameGuard.watch(session.fromPartition(PREVIEW_PARTITION), {
+    // The app's page, held back while Gui finds out whether it's the app's (early-page.ts).
+    onPage: ({ webContentsId, url, statusCode }, callback) => {
+      const show = () => callback({})
+      const again = () => callback(askAgain(url))
+      const answer = { show, again }
+      if (!allTabs().some((tab) => tab.pageAnswered(webContentsId, url, statusCode, answer))) show()
+    },
+    // A preview pinned to 127.0.0.1 or [::1] still reaches Next.js's dev resources and HMR.
+    onSend: {
+      urls: ['http', 'https', 'ws', 'wss'].flatMap((s) => [`${s}://127.0.0.1/*`, `${s}://[::1]/*`]),
+      run: (details, callback) => {
+        const { requestHeaders } = details
+        const key = Object.keys(requestHeaders).find((name) => name.toLowerCase() === 'origin')
+        const wcId = details.webContentsId
+        const expectedOrigin =
+          typeof wcId === 'number'
+            ? allTabs()
+                .map((tab) => tab.devServerOriginFor(wcId))
+                .find((origin) => origin !== undefined)
+            : undefined
+        const origin = key
+          ? nextDevOrigin(details.url, requestHeaders[key], details.initiatorOrigin, expectedOrigin)
+          : null
+        if (key && origin) requestHeaders[key] = origin
+        callback({ requestHeaders })
       },
-    )
+    },
+    leave: async (which) => {
+      const tabs = await Promise.allSettled(allTabs().map((tab) => tab.leaveName(which)))
+      const comeBack = () => {
+        for (const tab of tabs) if (tab.status === 'fulfilled') tab.value?.()
+      }
+      const stayed = tabs.find((tab) => tab.status === 'rejected')
+      if (!stayed) return comeBack
+      comeBack()
+      throw stayed.reason
+    },
+  })
   // A script a page asked for just as its server went away: the page won't draw without it.
   session
     .fromPartition(PREVIEW_PARTITION)

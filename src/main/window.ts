@@ -410,6 +410,7 @@ export class ProjectWindow implements TabHost {
       this.sheetLeaving = null
       if (this.disposed) return
       this.covered = false
+      this.active.nameCardShown()
       this.active.layout()
       closed?.()
       void this.stills.dropUnder()

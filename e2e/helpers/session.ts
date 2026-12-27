@@ -28,7 +28,9 @@ const FLOATING_PREFS = { chatSidebar: false, chatCorner: { x: 'right', y: 'botto
  * (with empty settings folders, agent-homes.ts), unless a run sets it to '' in its `env`.
  */
 export const standInsFile = (copy: FixtureCopy) => join(copy.base, 'agent-stand-ins.json')
-const PREVIEW_URL = /^http:\/\/(localhost|[a-z0-9-]+\.localhost|127\.0\.0\.1|\[::1\])[:/]/
+/** `.test`: names a spec leads to this computer (app-names.spec.ts). */
+const PREVIEW_URL =
+  /^https?:\/\/(localhost|[a-z0-9-]+\.(?:localhost|test)|127\.0\.0\.1|\[::1\])[:/]/
 
 export interface LaunchOptions {
   fixture: FixtureName

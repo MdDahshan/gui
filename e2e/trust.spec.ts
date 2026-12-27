@@ -1,6 +1,14 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { delimiter, join } from 'node:path'
-import { sleep } from './helpers/env'
+import { sleep, waitFor } from './helpers/env'
 import { devServerPids } from './helpers/processes'
 import { expect, test } from './helpers/test'
 
@@ -55,6 +63,39 @@ test('an untrusted project runs nothing until its card agrees', async ({ launch 
   expect(saved[root].starts['.']).toContain('vite')
   // No native dialog asked, at any point.
   expect(await session.consentPrompts()).toEqual([])
+})
+
+test('trust taken back stops the app, though the project was moved while open', async ({
+  launch,
+}) => {
+  const session = await launch({ fixture: 'vite', trusted: false, open: 'recent' })
+  const { root } = session.fixture
+  const moved = `${root}-moved`
+  await session.chrome.evaluate((path) => window.gui.openRecent(path), root)
+  await session.consentCard()
+  renameSync(root, moved)
+  symlinkSync(moved, root, 'junction')
+  try {
+    // Trusted where it is by now.
+    await session.agreeOnCard()
+    await session.waitForPreview()
+    await session.chrome.evaluate(() => window.gui.openSettings('projects'))
+    const settings = await waitFor(
+      () =>
+        session.app
+          .context()
+          .pages()
+          .find((page) => page.url().endsWith('/settings.html')),
+      'the settings window',
+    )
+    await settings.getByRole('button', { name: `Revoke trust for ${moved}` }).click()
+    await session.consentCard()
+    expect((await session.state()).devServer).toMatchObject({ status: 'idle', url: null })
+    await waitFor(() => devServerPids(moved).length === 0, 'the app to stop')
+  } finally {
+    rmSync(root)
+    renameSync(moved, root)
+  }
 })
 
 // Which Node.js a project gets is asked in its folder, and a version manager may answer with one

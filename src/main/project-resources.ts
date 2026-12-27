@@ -6,6 +6,7 @@ import type { DeviceSession } from './device/session'
 import type { FixWatch } from './fix-watch'
 import type { RunningMcpServer } from './mcp-server'
 import type { PreviewTools } from './preview-tools'
+import type { ProjectNames } from './project-names'
 import type { Recordings } from './recordings'
 import type { StartWatch } from './start-watch'
 import type { Terminals } from './terminals'
@@ -18,6 +19,8 @@ interface HistoryClaims {
 /** One project opening's lifetime, including resources created before it becomes visible. */
 export class ProjectResources {
   devServer: DevServer | null = null
+  /** Names such as myapp.test that are this project's own app; none on a canvas or remote tab */
+  names: ProjectNames | null = null
   /** The phone the preview shows, when it isn't the web page (device/session.ts) */
   device: DeviceSession | null = null
   /** Finds an Expo app's views on that phone (device/expo-views.ts) */
@@ -129,6 +132,7 @@ export class ProjectResources {
     // Clear ownership before teardown: callbacks during disposal see no live project.
     const {
       devServer,
+      names,
       terminals,
       chat,
       recordings,
@@ -142,6 +146,7 @@ export class ProjectResources {
       historyRoot,
     } = this
     this.devServer = null
+    this.names = null
     this.board = null
     this.startWatch = null
     this.fixWatch = null
@@ -162,6 +167,7 @@ export class ProjectResources {
         console.error('[gui] project resource teardown failed', error)
       }
     }
+    safely(() => names?.close())
     safely(() => this.closeDevice())
     // They stop in the background; the opening isn't over until they have exited, so the
     // project is never reopened under a live process.
