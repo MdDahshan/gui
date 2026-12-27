@@ -1,8 +1,21 @@
 import type { PermissionOption, RequestPermissionRequest } from '@agentclientprotocol/sdk'
 import { autoOption } from '../shared/auto-answer'
 import type { AgentId } from '../shared/types'
-import { getPrefs, setPrefs } from './prefs'
+import { getPrefs, prefsEvents, setPrefs } from './prefs'
 import { mainWorktreeRoot } from './worktree'
+
+/**
+ * The projects Claude said, since Gui started, that its safety check doesn't run in, so its own
+ * Auto refuses there what needs the check. Its chats ask instead, until the user picks Auto again.
+ * The project's setting stays as it is, for the other agents. Not saved: the check can come back.
+ */
+const withoutCheck = new Set<string>()
+
+export function askWithoutCheck(root: string) {
+  if (withoutCheck.has(root)) return
+  withoutCheck.add(root)
+  prefsEvents.emit('change', getPrefs())
+}
 
 /**
  * Auto mode (`ChatMeta.autoApprove`): on for every project unless the user turned it off
@@ -12,6 +25,7 @@ import { mainWorktreeRoot } from './worktree'
  */
 export function setAutoApprove(root: string, on: boolean) {
   const { askRoots, autoRoots } = getPrefs()
+  const triesAgain = withoutCheck.delete(root)
   if (on) {
     const nextAsk = askRoots.includes(root) ? askRoots.filter((saved) => saved !== root) : askRoots
     const isWorktree = mainWorktreeRoot(root) !== null
@@ -24,7 +38,7 @@ export function setAutoApprove(root: string, on: boolean) {
         : autoRoots
     if (nextAsk !== askRoots || nextAuto !== autoRoots) {
       setPrefs({ askRoots: nextAsk, autoRoots: nextAuto })
-    }
+    } else if (triesAgain) prefsEvents.emit('change', getPrefs())
     return
   }
   const nextAuto = autoRoots.includes(root)
@@ -36,7 +50,9 @@ export function setAutoApprove(root: string, on: boolean) {
   }
 }
 
-export function isAutoApprove(root: string) {
+/** The project's own setting, or with `agentId`, whether that agent's chats there are in Auto. */
+export function isAutoApprove(root: string, agentId?: AgentId) {
+  if (agentId === 'claude' && withoutCheck.has(root)) return false
   const { askRoots, autoRoots } = getPrefs()
   if (askRoots.includes(root)) return false
   // Every chat update asks this, and looking up the main checkout reads the disk.

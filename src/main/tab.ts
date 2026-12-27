@@ -1588,7 +1588,8 @@ export class ProjectTab implements ChatPanelOwner {
         queuePauseReason: null,
         canSteer: false,
         whileWorking: getPrefs().whileWorking,
-        autoApprove: this.projectRoot === null || isAutoApprove(this.projectRoot),
+        autoApprove:
+          this.projectRoot === null || isAutoApprove(this.projectRoot, this.state.agentId),
         ownPermissions: declaresOwnPermissions(this.state.agentId),
         autoNoteSeen: getPrefs().autoNoteSeen,
         toolNotice: null,
@@ -7188,11 +7189,11 @@ export class ProjectTab implements ChatPanelOwner {
     void this.resources.chat?.cancel()
   }
 
-  /** Auto mode for this tab's project (see ChatMeta.autoApprove); off without one or on remote tabs. */
+  /** Auto mode for this tab's chat (see ChatMeta.autoApprove); off without a project or on remote tabs. */
   get autoApprove() {
     if (this.state.remote) return false
     const root = this.state.project?.root
-    return root !== undefined && isAutoApprove(root)
+    return root !== undefined && isAutoApprove(root, this.resources.chat?.meta.agentId)
   }
 
   setAutoApprove(on: boolean) {

@@ -1477,7 +1477,8 @@ export interface ChatMeta {
    * edits files, runs commands and reads anywhere without asking. The agent's own questions
    * and Claude's plan approval still come to the user, and so does a request that offers
    * only "always allow". On unless the user turned it off for the project, which is
-   * remembered. Ask and Auto also set the agent's own permission mode, for agents Gui knows
+   * remembered, or Claude's own safety check doesn't run there (auto-approve.ts
+   * `askWithoutCheck`). Ask and Auto also set the agent's own permission mode, for agents Gui knows
    * it for (AgentDefinition.permissions).
    */
   autoApprove: boolean

@@ -23,6 +23,7 @@ import { linkDirSync } from './symlinks'
 let userData = ''
 mock.module('electron', () => ({ app: { getPath: () => userData } }))
 const {
+  askWithoutCheck,
   autoApproval,
   editApproval,
   flaggedCaution,
@@ -31,7 +32,7 @@ const {
   SENSITIVE_PATH,
   setAutoApprove,
 } = await import('../src/main/auto-approve')
-const { flushPrefsSync } = await import('../src/main/prefs')
+const { flushPrefsSync, getPrefs, prefsEvents } = await import('../src/main/prefs')
 const worktree = await import('../src/main/worktree')
 
 let base = ''
@@ -555,6 +556,31 @@ describe('Auto is on for a project unless the user switched it off there', () =>
     expect(isAutoApprove(other)).toBe(false)
     setAutoApprove(other, true)
     expect(isAutoApprove(other)).toBe(true)
+  })
+
+  test('without its safety check only Claude asks, in that project, until Auto is picked again', () => {
+    const one = join(base, 'proj')
+    const other = join(base, 'proj-other')
+    const saved = getPrefs()
+    let told = 0
+    const count = () => told++
+    prefsEvents.on('change', count)
+    try {
+      askWithoutCheck(one)
+      askWithoutCheck(one)
+      expect(told).toBe(1)
+      expect(isAutoApprove(one, 'claude')).toBe(false)
+      expect(isAutoApprove(one, 'codex')).toBe(true)
+      expect(isAutoApprove(one)).toBe(true)
+      expect(isAutoApprove(other, 'claude')).toBe(true)
+
+      setAutoApprove(one, true)
+      expect(told).toBe(2)
+      expect(isAutoApprove(one, 'claude')).toBe(true)
+      expect(getPrefs()).toEqual(saved)
+    } finally {
+      prefsEvents.off('change', count)
+    }
   })
 
   test('the main checkout is looked up only while some project asks', () => {

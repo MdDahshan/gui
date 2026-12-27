@@ -216,6 +216,8 @@ export interface AgentHandlers {
   onExit(error: DetailedError): void
   /** The agent asks its model: it works on something, also between messages (`AgentSession.working`) */
   onAsking?(): void
+  /** Claude refused something because the safety check its Auto needs doesn't run here (`NO_CHECK`) */
+  onNoCheck?(): void
 }
 
 export interface AgentInfo {
@@ -404,6 +406,14 @@ function signedInFrom(params: unknown): boolean | null {
 function claudeMessage(params: unknown) {
   return isRecord(params) && isRecord(params.message) ? params.message : null
 }
+
+/**
+ * Claude Code's code for an action its Auto refused because its own safety check doesn't run in
+ * this session (behind a gateway, say, that drops the check's verdict), and for the refusal that
+ * then ends the turn. Another mode can run it. A "no" of the check, a rule or an outage has another
+ * code or none.
+ */
+const NO_CHECK = /^auto_mode_(stop_)?no_check_in_session$/
 
 /** By version of Claude Code, whether it says when it's idle, once Gui knows (`stopIgnored`). */
 const saysIdle = new Map<string, boolean>()
@@ -843,11 +853,11 @@ export class AgentSession {
    * Every change is tried; returns why each one that's missing or refused failed. Nothing
    * to do when the agent's own settings decide (`ownPermissions`).
    */
-  async applyPermissions(policy: PermissionPolicy): Promise<string[]> {
+  async applyPermissions(policy: PermissionPolicy, keepPlan = false): Promise<string[]> {
     const { connection, sessionId } = this
     if (!connection || !sessionId) throw new Error('Agent is not running')
     if (this.ownPermissions) return []
-    const { changes, missing } = permissionChanges(this.controls, policy, this.offered)
+    const { changes, missing } = permissionChanges(this.controls, policy, this.offered, keepPlan)
     const failures = [...missing]
     for (const change of changes) {
       try {
@@ -1013,8 +1023,11 @@ export class AgentSession {
     return { action: 'accept', content }
   }
 
-  private hearClaude({ subtype, state, status, claude_code_version }: Record<string, unknown>) {
+  private hearClaude(message: Record<string, unknown>) {
+    const { subtype, state, status, claude_code_version, decision_reason_code } = message
     if (subtype === 'init') this.version = String(claude_code_version)
+    if (subtype === 'permission_denied' && NO_CHECK.test(String(decision_reason_code)))
+      this.handlers.onNoCheck?.()
     if (subtype === 'session_state_changed') {
       // Only what's known to be work counts, so another word for idle holds nothing up.
       const working = state === 'running' || state === 'requires_action'

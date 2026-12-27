@@ -61,18 +61,21 @@ export function ownPermissions(agent: DeclaredControls, offered: OfferedControls
 /**
  * What Ask or Auto changes in a session (see PermissionControls): the first mode it prefers
  * that the session offers, unless that's already set. `missing` says so when the session
- * offers none of the modes the policy wants.
+ * offers none of the modes the policy wants. With `keepPlan`, a session that's planning goes on
+ * planning: approving the plan picks its next mode.
  */
 export function permissionChanges(
   controls: PermissionControls | undefined,
   policy: PermissionPolicy,
   offered: OfferedControls,
+  keepPlan = false,
 ): { changes: PermissionChange[]; missing: string[] } {
   const changes: PermissionChange[] = []
   const missing: string[] = []
   const wanted = controls?.mode?.[policy]
   if (!wanted) return { changes, missing }
   const control = modeControl(offered)
+  if (keepPlan && control?.current === 'plan') return { changes, missing }
   const value = control && wanted.find((choice) => control.offered.includes(choice))
   if (!control || !value) missing.push(`No ${wanted.join(' or ')} mode offered.`)
   else if (value !== control.current) changes.push(control.change(value))

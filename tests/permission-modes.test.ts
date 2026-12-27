@@ -117,6 +117,15 @@ describe('permissionChanges', () => {
     })
   })
 
+  test('leaves a session planning when asked to', () => {
+    const planning = withModeOption('plan', CLAUDE_MODES)
+    expect(permissionChanges(claude, 'ask', planning, true)).toEqual({ changes: [], missing: [] })
+    const toAsk = [{ kind: 'option' as const, configId: 'mode', value: 'default' }]
+    expect(permissionChanges(claude, 'ask', planning).changes).toEqual(toAsk)
+    const inAuto = withModeOption('auto', CLAUDE_MODES)
+    expect(permissionChanges(claude, 'ask', inAuto, true).changes).toEqual(toAsk)
+  })
+
   test('reports a wanted mode the session does not offer', () => {
     const result = permissionChanges(claude, 'auto', withModeOption('default', ['default', 'plan']))
     expect(result.changes).toEqual([])

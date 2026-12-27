@@ -61,6 +61,7 @@ import { declaresOwnPermissions, opensWebsites, type PermissionPolicy, startsEar
 import { trackTurn } from './analytics'
 import { turnStage } from './analytics-queue'
 import {
+  askWithoutCheck,
   autoApproval,
   editApproval,
   isAutoApprove,
@@ -427,6 +428,8 @@ export class ChatController extends EventEmitter<ChatEvents> {
    * mode the user or agent picks in between stays.
    */
   private sessionPolicy: PermissionPolicy | null = null
+  /** This chat has said that it asks for want of Claude's safety check (`sayNoCheck`) */
+  private saidNoCheck = false
   /** The slash commands each agent last offered in this project (see ChatMeta.commands) */
   private knownCommands: Map<AgentId, AgentCommand[]>
   /**
@@ -514,7 +517,6 @@ export class ChatController extends EventEmitter<ChatEvents> {
       queuePauseReason: null,
       canSteer: false,
       whileWorking: getPrefs().whileWorking,
-      autoApprove: isAutoApprove(root),
       autoNoteSeen: getPrefs().autoNoteSeen,
       toolNotice: null,
     }
@@ -584,6 +586,7 @@ export class ChatController extends EventEmitter<ChatEvents> {
       commands: this.commandsFor(agentId),
       agent: agentHealth.list().find((agent) => agent.id === agentId) ?? null,
       ...pickerFields(agentId, models),
+      autoApprove: isAutoApprove(this.root, agentId),
       ownPermissions: declaresOwnPermissions(agentId),
     }
   }
@@ -734,6 +737,7 @@ export class ChatController extends EventEmitter<ChatEvents> {
     this.warming = null
     this.commandsLoading = null
     this.newSessionNotice = false
+    this.saidNoCheck = false
     this.chatId = saved?.id ?? randomUUID()
     this.createdAt = saved?.createdAt ?? Date.now()
     this.title = saved?.title ?? null
@@ -2628,6 +2632,11 @@ export class ChatController extends EventEmitter<ChatEvents> {
       onAsking: () => {
         if (this.agent === agent && this.live(epoch) && !this.active) this.startOwnTurn(agent)
       },
+      onNoCheck: () => {
+        if (this.agent !== agent || !this.live(epoch)) return
+        askWithoutCheck(this.root)
+        this.followPolicyNow(agent)
+      },
     })
     this.agent = agent
     this.toolReach.starting()
@@ -2811,13 +2820,15 @@ export class ChatController extends EventEmitter<ChatEvents> {
    * AgentSession.applyPermissions) unless the session already has them. A refusal during
    * a turn isn't retried until Ask or Auto changes again.
    */
-  private async applyPolicy(agent: AgentSession, record: TurnRecord | null) {
+  private async applyPolicy(agent: AgentSession, record: TurnRecord | null, keepPlan = false) {
     const policy = this.policy()
-    if (this.agent !== agent || this.sessionPolicy === policy) return
+    if (this.agent !== agent) return
+    if (record) this.sayNoCheck(record)
+    if (this.sessionPolicy === policy) return
     let failures: string[]
     try {
       failures = await withTimeout(
-        agent.applyPermissions(policy),
+        agent.applyPermissions(policy, keepPlan),
         SETTING_TIMEOUT_MS,
         `${this.meta.agentName} didn’t answer.`,
       )
@@ -2837,6 +2848,27 @@ export class ChatController extends EventEmitter<ChatEvents> {
       tone: 'info',
       text: `Couldn’t switch ${this.meta.agentName} to ${policy === 'ask' ? 'Ask' : 'Auto'}, so this message uses its own setting${mode ? ` (${mode})` : ''}.`,
       detail: failures.join('\n'),
+    })
+  }
+
+  /** Has the agent's own controls follow Ask or Auto at once, in the middle of a turn too. */
+  private followPolicyNow(agent: AgentSession) {
+    // Whatever they were last set to: an approved plan can put Claude back in its own Auto.
+    this.sessionPolicy = null
+    this.settingChanges = this.settingChanges
+      .then(() => this.applyPolicy(agent, this.active, true))
+      .catch((error: unknown) => console.error('[gui] mode change failed', error))
+  }
+
+  /** Says once why the chat asks when its project is in Auto (auto-approve.ts `askWithoutCheck`). */
+  private sayNoCheck(record: TurnRecord) {
+    if (this.saidNoCheck || this.meta.autoApprove || !isAutoApprove(this.root)) return
+    this.saidNoCheck = true
+    this.pushItem(record, {
+      kind: 'notice',
+      id: randomUUID(),
+      tone: 'info',
+      text: 'Claude’s safety check isn’t available here, so this chat asks before each command.',
     })
   }
 
@@ -2884,18 +2916,26 @@ export class ChatController extends EventEmitter<ChatEvents> {
 
   /**
    * Follows this project's Auto setting. Switched on, it answers the cards already waiting
-   * as it would have (`answerWaitingAsAuto`); switched off, open cards stay. The agent's own controls follow now between turns, else before the next prompt.
+   * as it would have (`answerWaitingAsAuto`); switched off, open cards stay. The agent's own
+   * controls follow now between turns, else before the next prompt.
+   * With Claude's safety check missing they follow in the middle of a turn too, and once Auto is
+   * picked again open cards stay: Gui's yes would stand in for the check.
    */
   private refreshAutoApprove = () => {
     const { autoNoteSeen, whileWorking } = getPrefs()
     if (autoNoteSeen !== this.meta.autoNoteSeen) this.patchMeta({ autoNoteSeen })
     if (whileWorking !== this.meta.whileWorking) this.patchMeta({ whileWorking })
-    const autoApprove = isAutoApprove(this.root)
+    const autoApprove = isAutoApprove(this.root, this.meta.agentId)
     if (autoApprove === this.meta.autoApprove) return
     this.patchMeta({ autoApprove })
-    if (autoApprove) this.answerWaitingAsAuto()
+    const triesAgain = this.saidNoCheck
+    this.saidNoCheck = false
+    if (autoApprove && !triesAgain) this.answerWaitingAsAuto()
     const agent = this.agent
-    if (agent && this.agentInfo && !this.active) void this.applySettings(agent, null)
+    if (!agent || !this.agentInfo) return
+    const checkMissing = !autoApprove && isAutoApprove(this.root)
+    if (triesAgain || checkMissing) this.followPolicyNow(agent)
+    else if (!this.active) void this.applySettings(agent, null)
   }
 
   /** Auto was just switched on: the waiting cards it would have answered, it answers now. */

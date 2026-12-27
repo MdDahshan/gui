@@ -1,0 +1,174 @@
+import { appendFileSync, existsSync, readFileSync } from 'node:fs'
+import { createInterface } from 'node:readline'
+import { setTimeout as sleep } from 'node:timers/promises'
+import { finish } from './fake-acp-agent'
+
+/**
+ * Claude Code behind its adapter, as far as its modes and what it refuses go: in Auto its own
+ * safety check decides, and in Manual (`default`) it asks. It logs each step to FAKE_LOG, and does
+ * as FAKE_PLAN, a JSON file read with each message, says.
+ */
+export interface ClaudePlan {
+  /** What a message has it do, one after the other */
+  does: Act[]
+  /** Its safety check runs in this session */
+  check?: boolean
+  /** It takes another mode only once the test says so ('more') */
+  slow?: boolean
+}
+
+/**
+ * `run`: something that needs its check, or a yes. `denied`: something else is in the way, a deny
+ * rule, the check's own no, an outage, or a Claude Code that has no code for its missing check.
+ * `plan` starts planning, which `approve` asks to end. `wait`: for the test (`finish`).
+ */
+export type Act =
+  | `run:${string}`
+  | `denied:${keyof typeof DENIALS}`
+  | 'plan'
+  | 'approve'
+  | `wait:${string}`
+
+const NO_CHECK =
+  'Auto mode is unavailable: its safety check does not run for this session, so Bash was not run.'
+const DENIALS = {
+  rule: { decision_reason_type: 'rule', message: 'Permission to use Bash has been denied.' },
+  check: { decision_reason_type: 'classifier', message: 'Denied by auto mode: looks risky.' },
+  outage: {
+    decision_reason_type: 'classifier',
+    decision_reason_code: 'auto_mode_stop_no_verdict',
+    message: 'Auto mode is unavailable: the server returned no safety verdict.',
+  },
+  other: { decision_reason_type: 'classifier', message: NO_CHECK },
+}
+const MODES = ['default', 'acceptEdits', 'plan', 'auto']
+/** Refusals in a row that end the turn */
+const TOO_MANY = 10
+
+if (import.meta.main) {
+  const planFile = process.env.FAKE_PLAN ?? ''
+  const log = (step: string) =>
+    appendFileSync(process.env.FAKE_LOG ?? '', `${step} ${process.pid}\n`)
+  const read = () => JSON.parse(readFileSync(planFile, 'utf8')) as ClaudePlan
+  const sessionId = `session-${process.pid}`
+  const write = (message: object) =>
+    process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', ...message })}\n`)
+  let mode = 'auto'
+  let refusals = 0
+  let cancelled = false
+  const answers = new Map<unknown, (option: string | null) => void>()
+  const configOptions = () => [
+    {
+      id: 'mode',
+      name: 'Mode',
+      category: 'mode',
+      type: 'select',
+      currentValue: mode,
+      options: MODES.map((value) => ({ value, name: value })),
+    },
+  ]
+  const setMode = (next: string) => {
+    mode = next
+    log(`mode:${mode}`)
+  }
+  const says = (message: object) =>
+    write({
+      method: '_claude/sdkMessage',
+      params: { sessionId, message: { type: 'system', ...message } },
+    })
+  const denied = (why: object) => {
+    log('denied')
+    says({ subtype: 'permission_denied', tool_name: 'Bash', ...why })
+  }
+  const waitFor = async (id: string) => {
+    while (!cancelled && !existsSync(finish(planFile, id))) await sleep(10)
+  }
+  let asked = 0
+  const ask = (kind: string, title: string, options: [string, string][]) => {
+    const id = `ask-${++asked}`
+    write({
+      id,
+      method: 'session/request_permission',
+      params: {
+        sessionId,
+        toolCall: { toolCallId: id, title, kind },
+        options: options.map(([optionId, kind]) => ({ optionId, name: optionId, kind })),
+      },
+    })
+    return new Promise<string | null>((resolve) => answers.set(id, resolve))
+  }
+  const run = async (what: string, check: boolean) => {
+    // Planning goes by the check too, as it does when Claude was in Auto before.
+    if (mode === 'auto' || mode === 'plan') {
+      if (check) return log(`ran:${what}`)
+      const stop = ++refusals === TOO_MANY ? 'stop_' : ''
+      return denied({
+        decision_reason_type: 'classifier',
+        decision_reason_code: `auto_mode_${stop}no_check_in_session`,
+        message: NO_CHECK,
+      })
+    }
+    refusals = 0
+    const options: [string, string][] = [
+      ['yes', 'allow_once'],
+      ['always', 'allow_always'],
+      ['no', 'reject_once'],
+    ]
+    const answer = await ask('execute', what, options)
+    log(`${answer === 'yes' ? 'ran' : 'left'}:${what}`)
+  }
+  const converse = async (id: unknown) => {
+    const { does, check = false } = read()
+    cancelled = false
+    refusals = 0
+    says({ subtype: 'session_state_changed', state: 'running' })
+    for (const act of does) {
+      if (cancelled || refusals === TOO_MANY) break
+      const [what] = act.split(':', 1)
+      const detail = act.slice(what.length + 1)
+      if (what === 'run') await run(detail, check)
+      else if (what === 'denied') denied(DENIALS[detail as keyof typeof DENIALS])
+      else if (what === 'wait') await waitFor(detail)
+      else {
+        const options: [string, string][] = [
+          ['default', 'allow_once'],
+          ['auto', 'allow_always'],
+        ]
+        setMode(what === 'plan' ? 'plan' : ((await ask('switch_mode', 'Plan', options)) ?? mode))
+        const update = { sessionUpdate: 'config_option_update', configOptions: configOptions() }
+        write({ method: 'session/update', params: { sessionId, update } })
+      }
+    }
+    says({ subtype: 'session_state_changed', state: 'idle' })
+    write(
+      refusals === TOO_MANY
+        ? { id, error: { code: -32603, message: 'Internal error' } }
+        : { id, result: { stopReason: cancelled ? 'cancelled' : 'end_turn' } },
+    )
+  }
+  const change = async (id: unknown, value: string) => {
+    if (read().slow) {
+      log('asked for a mode')
+      while (!existsSync(finish(planFile, 'more'))) await sleep(10)
+    }
+    setMode(value)
+    write({ id, result: { configOptions: configOptions() } })
+  }
+  log('start')
+  for await (const line of createInterface({ input: process.stdin })) {
+    if (!line) continue
+    const { id, method, params, result } = JSON.parse(line)
+    if (!method) answers.get(id)?.(result?.outcome?.optionId ?? null)
+    else if (method === 'initialize')
+      write({ id, result: { protocolVersion: 1, agentCapabilities: {} } })
+    else if (method === 'session/new')
+      write({ id, result: { sessionId, configOptions: configOptions() } })
+    else if (method === 'session/prompt') void converse(id)
+    else if (method === 'session/set_config_option') void change(id, params.value)
+    else if (method === 'session/cancel') {
+      log('cancel')
+      cancelled = true
+      for (const answer of answers.values()) answer(null)
+    } else if (id !== undefined) write({ id, result: {} })
+  }
+}
