@@ -519,7 +519,7 @@ export class AgentSession {
     }
     this.startedWith = permissions
     this.withoutCheck = withoutCheck
-    const meta = sessionMeta(definition, permissions, withoutCheck)
+    const meta = sessionMeta(definition, permissions)
     const spec = await spawnSpec(definition, shellEnv)
     if (this.disposed) throw new Error('Agent was stopped')
     // The user sees the app in Gui's preview, so dev servers and tools the agent starts
@@ -861,12 +861,15 @@ export class AgentSession {
 
   /**
    * Ask or Auto changed for an agent that only takes it as a session starts (Grok), so
-   * the session has to be started again (resumed) to follow it. So does one in which Claude plans
-   * and is refused everything, its safety check having turned out to be missing (`lacksCheck`).
+   * the session has to be started again (resumed) to follow it. Claude takes only whether it
+   * asks while it plans that way (sessionMeta), which isn't worth ending what it left running:
+   * it's started again only while `unused`, or while it plans and is refused everything, its
+   * safety check having turned out to be missing (`lacksCheck`).
    */
-  restartsFor(policy: PermissionPolicy, lacksCheck: boolean) {
-    if (lacksCheck && !this.withoutCheck && this.planning) return true
-    return this.controls?.sessionMeta !== undefined && this.startedWith !== policy
+  restartsFor(policy: PermissionPolicy, lacksCheck: boolean, unused: boolean) {
+    if (this.startedWith === policy) return false
+    if (this.controls?.sessionMeta) return true
+    return this.agentId === 'claude' && (unused || (lacksCheck && this.planning))
   }
 
   /**

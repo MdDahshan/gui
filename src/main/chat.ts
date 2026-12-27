@@ -2608,7 +2608,7 @@ export class ChatController extends EventEmitter<ChatEvents> {
     const withoutCheck = lacksCheck(this.root, this.meta.agentId)
     let planning = false
     if (this.agent && this.agentInfo) {
-      if (!this.agent.restartsFor(this.policy(), withoutCheck)) {
+      if (!this.agent.restartsFor(this.policy(), withoutCheck, this.unused)) {
         if (record && this.unused) this.takeEarlySession(record, this.agentInfo)
         return { agent: this.agent, info: this.agentInfo }
       }

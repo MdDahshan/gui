@@ -37,15 +37,15 @@ test('Claude tells Gui what it refused without asking', () => {
   })
 })
 
-test('Claude asks while it plans where its safety check is missing', () => {
-  const settings = (withoutCheck?: boolean) =>
+test('Claude asks while it plans in Ask, and in Auto has its safety check decide', () => {
+  const settings = (policy: 'ask' | 'auto') =>
     (
-      sessionMeta(claude, 'ask', withoutCheck) as {
+      sessionMeta(claude, policy) as {
         claudeCode: { options: { settings: { useAutoModeDuringPlan?: boolean } } }
       }
     ).claudeCode.options.settings
-  expect(settings(true).useAutoModeDuringPlan).toBe(false)
-  expect(settings()).not.toHaveProperty('useAutoModeDuringPlan')
+  expect(settings('ask').useAutoModeDuringPlan).toBe(false)
+  expect(settings('auto')).not.toHaveProperty('useAutoModeDuringPlan')
 })
 
 test('Claude makes no guess at the next message, which nobody would see', () => {

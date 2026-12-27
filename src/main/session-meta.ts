@@ -10,11 +10,7 @@ import { ASK_FIRST_TOOLS, GUI_TOOL_NAMES, MCP_SERVER_NAME } from './mcp-server'
  * `autoAnswer`); Codex goes by the tools' marks (mcp-server.ts, PAGE_ACTIONS). Agents that take
  * Ask or Auto only as a session starts (Grok) get it here.
  */
-export function sessionMeta(
-  agent: AgentDefinition,
-  policy: PermissionPolicy | undefined,
-  withoutCheck = false,
-) {
+export function sessionMeta(agent: AgentDefinition, policy: PermissionPolicy | undefined) {
   const permissions = policy ? agent.permissions?.sessionMeta?.[policy] : undefined
   if (agent.id !== 'claude') return permissions
   const named = (tool: string) => `mcp__${MCP_SERVER_NAME}__${tool}`
@@ -34,9 +30,9 @@ export function sessionMeta(
         allowedTools,
         settings: {
           permissions: { ask },
-          // While Claude plans, in Manual too, its safety check decides instead of the user. Where
-          // that check can't run it would refuse everything, so there it asks.
-          ...(withoutCheck && { useAutoModeDuringPlan: false }),
+          // While Claude plans, in Manual too, its safety check decides instead of the user, or
+          // refuses everything where it can't run. In Ask the user decides.
+          ...(policy === 'ask' && { useAutoModeDuringPlan: false }),
         },
         // Claude Code's adapter asks for a guess at the user's next message after every turn. The
         // model reads the whole conversation again for it, and Gui doesn't show it.

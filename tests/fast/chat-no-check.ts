@@ -290,6 +290,31 @@ try {
     }
   })
 
+  // In Ask what Claude runs while it plans is asked about with its check there too, also when Ask is
+  // picked after the agent started for a message still being typed.
+  for (const typed of [false, true]) {
+    const does: Act[] = ['plan', 'run:build', 'run:deploy']
+    await withClaude(
+      does,
+      async (chat) => {
+        const { controller, root, turn, over } = chat
+        if (typed) {
+          controller.draftTyped()
+          await until('Claude is there', () => chat.meta().status === 'ready')
+        }
+        setAutoApprove(root, false)
+        controller.send('Plan it')
+        await answer(chat, 'build', 'yes')
+        await answer(chat, 'deploy', 'no')
+        await over()
+        assert.deepEqual([mode(chat), turn()?.status, lines(turn())], ['Ask', 'done', []])
+        assert.deepEqual([times('ran:build'), times('left:deploy')], [1, 1])
+        assert.equal(times('start'), typed ? 2 : 1)
+      },
+      { check: true },
+    )
+  }
+
   console.log('Without Claude’s safety check passed.')
 } finally {
   await cleanUp()
