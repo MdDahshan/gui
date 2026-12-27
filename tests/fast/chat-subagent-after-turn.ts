@@ -64,8 +64,9 @@ try {
     ])
   })
 
-  // Stop reaches it, and holds back what waits.
-  await scene({ subagent: {} }, async ({ controller, turn, helper, meta, answered, over }) => {
+  // Stop reaches it, and holds back what waits. It may write until it has ended: the version after
+  // the message is taken then.
+  await scene({ subagent: { endMs: 300 } }, async ({ controller, turn, helper, meta, answered, over }) => {
     await answered()
     controller.send('And this')
     await controller.cancel()
@@ -73,7 +74,9 @@ try {
     assert.equal(turn()?.status, 'cancelled')
     assert.equal(helper()?.status, 'stopped')
     assert.equal(meta().queuePauseReason, 'stopped')
-    assert.deepEqual(steps().slice(-2), ['end:helper', 'after'])
+    // The agent and the helper are both told to stop, and the second may be read after its end.
+    const ends = steps().filter((step) => !step.startsWith('cancel:'))
+    assert.deepEqual(ends.slice(-2), ['end:helper', 'after'])
   })
 
   // So does its own stop button; the message is then done.

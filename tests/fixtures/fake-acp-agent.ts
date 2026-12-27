@@ -34,6 +34,8 @@ export interface FakePlan {
     nested?: boolean
     /** The agent only announces it: never says that it works, nor that it's done */
     quiet?: boolean
+    /** How long it takes to end once it's cancelled */
+    endMs?: number
     /** Codex itself crashes when the test ends its work, and its adapter loses sight of it */
     lost?: boolean
   }
@@ -131,6 +133,7 @@ if (import.meta.main) {
       await sleep(10)
       if (existsSync(finish(process.env.FAKE_PLAN ?? '', sessionId))) stopReason ??= 'end_turn'
     }
+    if (stopReason === 'cancelled') await sleep(plan.subagent?.endMs ?? 0)
     log(`end:${sessionId}`)
     const { lost } = plan.subagent ?? {}
     report(parent, sessionId, lost ? { state: 'unknown' } : { state: 'idle', stopReason })
