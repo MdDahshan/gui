@@ -2,7 +2,7 @@ import { readdir, readFile, readlink } from 'node:fs/promises'
 import { type AddressInfo, connect, createServer, type Socket } from 'node:net'
 import { pipeline } from 'node:stream'
 import { IS_MAC, IS_WINDOWS } from '../shared/platform'
-import { execFile } from './process'
+import { execFile, readLimit } from './process'
 import {
   keepReader,
   windowsGroups,
@@ -25,10 +25,18 @@ export interface Listener {
  */
 const LSOF = ['-b', '-w', '-nP', '-sTCP:LISTEN', '-Fpnt']
 
-/** Its output; null when it couldn't run or timed out. */
+const LIMIT_MS = 3000
+
+/**
+ * Its output; null when it couldn't run or timed out. The limit is kept here too: now and then
+ * lsof is stuck inside macOS for up to a minute, where nothing can end it, and `execFile` only
+ * answers once it has ended.
+ */
 function run(command: string, args: string[], env = process.env) {
   return new Promise<string | null>((resolve) => {
-    execFile(command, args, { timeout: 3000, env }, (error, stdout) => {
+    const stuck = setTimeout(() => resolve(null), LIMIT_MS + 100)
+    execFile(command, args, { ...readLimit(LIMIT_MS), env }, (error, stdout) => {
+      clearTimeout(stuck)
       // lsof exits 1 when nothing matches: it ran, and its output (none) is the answer.
       const ran = !error || (typeof error.code === 'number' && !error.killed)
       resolve(ran || stdout ? String(stdout) : null)

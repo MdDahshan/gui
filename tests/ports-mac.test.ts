@@ -1,6 +1,9 @@
 import { afterEach, describe, expect, test } from 'bun:test'
+import { execFile } from 'node:child_process'
 import { once } from 'node:events'
 import { type AddressInfo, connect, createServer, type Server } from 'node:net'
+import { join } from 'node:path'
+import { promisify } from 'node:util'
 import { listenersOf, listenersOn, loopbackBeside, type PortListener } from '../src/main/ports'
 
 /*
@@ -57,3 +60,19 @@ describe.skipIf(process.platform !== 'darwin')('a port two programs have', () =>
     expect(await listenersOn(port)).toEqual([])
   })
 })
+
+// In a process of its own, as what stands in for lsof there must not reach other tests.
+test.skipIf(process.platform !== 'darwin')(
+  'an lsof that never answers holds nothing up: the app that was started shows',
+  async () => {
+    const file = join(import.meta.dirname, 'fast', 'stuck-lsof.ts')
+    const result = await promisify(execFile)(process.execPath, ['test', file]).catch(
+      (error: { stdout: string; stderr: string }) => error,
+    )
+    // The whole report, so a failure in there is shown here.
+    const report = `${result.stdout}${result.stderr}`
+    expect(report).toContain('\n 0 fail\n')
+    expect(report).toContain('\n 2 pass\n')
+  },
+  40_000,
+)
