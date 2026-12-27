@@ -50,7 +50,7 @@ if (import.meta.main) {
   const log = (step: string) =>
     appendFileSync(process.env.FAKE_LOG ?? '', `${step} ${process.pid}\n`)
   const read = () => JSON.parse(readFileSync(planFile, 'utf8')) as ClaudePlan
-  const sessionId = `session-${process.pid}`
+  let sessionId = `session-${process.pid}`
   const write = (message: object) =>
     process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', ...message })}\n`)
   let mode = 'auto'
@@ -161,8 +161,15 @@ if (import.meta.main) {
     const { id, method, params, result } = JSON.parse(line)
     if (!method) answers.get(id)?.(result?.outcome?.optionId ?? null)
     else if (method === 'initialize')
-      write({ id, result: { protocolVersion: 1, agentCapabilities: {} } })
-    else if (method === 'session/new') {
+      write({
+        id,
+        result: { protocolVersion: 1, agentCapabilities: { sessionCapabilities: { resume: {} } } },
+      })
+    else if (method === 'session/new' || method === 'session/resume') {
+      if (method === 'session/resume') {
+        sessionId = params.sessionId
+        log('resumed')
+      }
       const { settings } = params._meta.claudeCode.options
       checksPlans = settings.useAutoModeDuringPlan !== false
       write({ id, result: { sessionId, configOptions: configOptions() } })

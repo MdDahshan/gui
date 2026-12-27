@@ -2605,14 +2605,17 @@ export class ChatController extends EventEmitter<ChatEvents> {
         this.patchMeta({ status: 'ready' })
       }
     }
+    const withoutCheck = lacksCheck(this.root, this.meta.agentId)
+    let planning = false
     if (this.agent && this.agentInfo) {
-      if (!this.agent.restartsFor(this.policy())) {
+      if (!this.agent.restartsFor(this.policy(), withoutCheck)) {
         if (record && this.unused) this.takeEarlySession(record, this.agentInfo)
         return { agent: this.agent, info: this.agentInfo }
       }
       // The agent only takes Ask or Auto as a session starts: pick the conversation back
       // up under the new one.
       this.resumeSessionId = this.sessionId
+      planning = withoutCheck && this.agent.planning
     }
     this.stopAgent()
     this.newSessionNotice = false
@@ -2655,7 +2658,8 @@ export class ChatController extends EventEmitter<ChatEvents> {
           mcpServers,
           resumeSessionId: this.resumeSessionId,
           permissions: this.policy(),
-          withoutCheck: lacksCheck(this.root, this.meta.agentId),
+          withoutCheck,
+          planning,
         }),
         START_TIMEOUT_MS,
         `${name} didn’t start within a minute. Check that it’s installed and signed in.`,
@@ -2663,6 +2667,8 @@ export class ChatController extends EventEmitter<ChatEvents> {
       if (this.agent !== agent) throw new Error(`${name} was stopped while starting.`)
       this.agentInfo = info
       this.sessionModels = info.models
+      // Asking as it is: Ask's own mode would end the plan (`applyPolicy`).
+      if (planning) this.sessionPolicy = this.policy()
       // Agents that can't take HTTP MCP servers (like Pi) start without them.
       this.agentHasTools = info.previewTools
       this.toolReach.started(mcpServers.length, info.previewTools ? mcpServers.length : 0)

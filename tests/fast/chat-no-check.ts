@@ -103,7 +103,7 @@ try {
       await answer(chat, 'again', 'yes')
       await over()
       assert.deepEqual(lines(turn()), [])
-      assert.equal(times('mode:default'), 1)
+      assert.deepEqual([times('mode:default'), times('start')], [1, 1])
 
       // A new chat with Claude in this project starts in Ask, and says why once.
       const second = await open(root, noVersions())
@@ -227,20 +227,29 @@ try {
     assert.deepEqual([turn()?.prompt, turn()?.status], ['And test it', 'done'])
   })
 
-  // While it plans it goes on planning, in the next message too. A plan approved into its own Auto
+  // While Claude plans it's refused to the end of that reply. The next message has it take up the
+  // conversation again, planning still, and ask, however often. A plan approved into its own Auto
   // comes to the same: Claude asks.
-  await withClaude(['plan', 'run:build'], async (chat) => {
+  await withClaude(['plan', 'run:build', 'run:build'], async (chat) => {
     const { controller, turn, over } = chat
+    const starts = () => steps().filter((step) => /^(start|resumed|mode:.*)$/.test(step))
     controller.send('Plan it')
     await over()
-    assert.deepEqual([mode(chat), lines(turn())], ['Ask', [LINE]])
-    next(['approve', 'run:build', 'wait:go', 'run:test'])
+    assert.deepEqual([mode(chat), lines(turn()), times('denied')], ['Ask', [LINE], 2])
+    assert.deepEqual(starts(), ['start', 'mode:plan'])
+    next(Array(12).fill('run:more'))
     controller.send('Go on')
+    for (let i = 1; i <= 12; i++) {
+      await until('another question', () => cards(turn()).length === i)
+      await answer(chat, 'more', 'yes')
+    }
+    await over()
+    const once = ['start', 'mode:plan', 'start', 'resumed', 'mode:plan']
+    assert.deepEqual([turn()?.status, lines(turn()), starts()], ['done', [], once])
+    next(['approve', 'run:build', 'wait:go', 'run:test'])
+    controller.send('Build it')
     await until('the plan', () => waiting(turn())?.title === 'Plan')
-    assert.deepEqual(
-      steps().filter((step) => step.startsWith('mode:')),
-      ['mode:plan'],
-    )
+    assert.deepEqual(starts(), once)
     await answer(chat, 'Plan', 'auto')
     await until('Claude asks', () => steps().includes('mode:default'))
     end('go')

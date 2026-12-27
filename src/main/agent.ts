@@ -249,6 +249,8 @@ export interface StartOptions {
   permissions?: PermissionPolicy
   /** Claude's own safety check is known to be missing here (auto-approve.ts `lacksCheck`) */
   withoutCheck?: boolean
+  /** Claude was planning, and goes on planning */
+  planning?: boolean
 }
 
 /** One session start: the MCP servers Gui had for the agent, and those it passed on. */
@@ -505,6 +507,7 @@ export class AgentSession {
     authenticate,
     permissions,
     withoutCheck = false,
+    planning = false,
   }: StartOptions): Promise<AgentInfo> {
     // Looked up at start, so edits to agents.json apply to the next session.
     const [definition, shellEnv] = await Promise.all([resolveAgent(this.agentId), getShellEnv()])
@@ -756,6 +759,8 @@ export class AgentSession {
     this.greeting = resumed ? null : sessionGreeting(session._meta)
     this.subagents.setRoot(session.sessionId)
     this.sessionId = session.sessionId
+    const mode = selectSetting(this.configOptions, 'mode')
+    if (planning && mode && mode.value !== 'plan') await this.setConfigOption(mode.id, 'plan')
 
     return {
       sessionId: session.sessionId,
@@ -845,16 +850,22 @@ export class AgentSession {
     return ownPermissions(this.declared, this.offered)
   }
 
+  get planning(): boolean {
+    return selectSetting(this.configOptions, 'mode')?.value === 'plan'
+  }
+
   /** Claude plans in a session where it asks then, for want of its safety check (sessionMeta). */
   get plansWithoutCheck(): boolean {
-    return this.withoutCheck && selectSetting(this.configOptions, 'mode')?.value === 'plan'
+    return this.withoutCheck && this.planning
   }
 
   /**
    * Ask or Auto changed for an agent that only takes it as a session starts (Grok), so
-   * the session has to be started again (resumed) to follow it.
+   * the session has to be started again (resumed) to follow it. So does one in which Claude plans
+   * and is refused everything, its safety check having turned out to be missing (`lacksCheck`).
    */
-  restartsFor(policy: PermissionPolicy) {
+  restartsFor(policy: PermissionPolicy, lacksCheck: boolean) {
+    if (lacksCheck && !this.withoutCheck && this.planning) return true
     return this.controls?.sessionMeta !== undefined && this.startedWith !== policy
   }
 
