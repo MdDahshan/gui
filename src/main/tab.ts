@@ -249,6 +249,7 @@ import {
   validateStartCommand,
   validateStartCommandUrl,
 } from './start-commands'
+import { startOffer } from './start-offer'
 import {
   agreedScripts,
   broughtUpToDate,
@@ -3239,7 +3240,8 @@ export class ProjectTab implements ChatPanelOwner {
     if (!project.devCommand && !project.staticSite && !choosing) {
       // Still nothing, but maybe for another reason (its package.json was mended, or broke): the
       // card and the agent hear the one that's true now.
-      if (devServer === this.resources.devServer && this.appWatcher) this.patch({ project })
+      const now = await this.withOffer(project)
+      if (devServer === this.resources.devServer && this.appWatcher) this.patch({ project: now })
       return
     }
     const setup = await detectSetup(project, choosing ? apps : null, defaultPm)
@@ -6462,7 +6464,13 @@ export class ProjectTab implements ChatPanelOwner {
       if (this.state.setup?.node) this.patchSetup({ node: null })
       if (!project.devCommand) {
         if (!(await this.confirmFolder(project, agreed))) return
-        if (!project.staticSite || devServer !== this.resources.devServer) return
+        if (!project.staticSite) {
+          const now = await this.withOffer(project)
+          const same = devServer === this.resources.devServer && this.state.project === project
+          if (same) this.patch({ project: now })
+          return
+        }
+        if (devServer !== this.resources.devServer) return
         this.watchStartFiles(project)
         const { signature, broken } = await startFiles(project)
         if (devServer !== this.resources.devServer) return
@@ -6505,6 +6513,13 @@ export class ProjectTab implements ChatPanelOwner {
         void this.retryStartup()
       }
     }
+  }
+
+  /** A project with nothing to start by itself, and what Gui can offer to start in it. */
+  private async withOffer(project: ProjectInfo): Promise<ProjectInfo> {
+    // Its files say what: they're looked into once the user agreed to the folder.
+    if (!(await isTrusted(project.root))) return project
+    return { ...project, offer: await startOffer(project) }
   }
 
   /**
