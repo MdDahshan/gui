@@ -13,7 +13,12 @@ const FILE = 'src/App.jsx'
 let served = { code: '', source: '' }
 let projectRoot: string
 
-const origin = 'http://localhost:5173'
+/**
+ * Each test's own: what's known of a script saved at some time is kept, and on Windows files that
+ * tests save within 16 ms of each other can have the same time.
+ */
+let origin = ''
+let port = 5173
 const asked: string[] = []
 const builtFrom = (script: string, build: Build) =>
   isBuiltFrom(script, build, (async (url: string | URL | Request) => {
@@ -25,6 +30,7 @@ const builtFrom = (script: string, build: Build) =>
   }) as typeof fetch)
 
 beforeEach(() => {
+  origin = `http://localhost:${port++}`
   projectRoot = mkdtempSync(join(tmpdir(), 'gui-react-place-'))
   mkdirSync(join(projectRoot, 'src'))
 })
@@ -106,7 +112,7 @@ test('got just after the save: only the code the page runs shows it’s of the f
   // Known once, it isn't asked again until the next save.
   served.source = 'another'
   expect(await ask(5, { since: since + 50 })).toBe('5')
-  await sleep(5)
+  await sleep(20)
   const again = save()
   served.source = 'another'
   expect(await ask(5, { since: again + 50 })).toBe('5~')
