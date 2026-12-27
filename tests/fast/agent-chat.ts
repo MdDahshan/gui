@@ -20,8 +20,11 @@ export { remove }
 
 export const userData = await mkdtemp(join(await realpath(tmpdir()), 'gui-agent-chat-'))
 const noop = () => undefined
+/** What was put on the clipboard. */
+export const copied: string[] = []
 mock.module('electron', () => ({
   ...ELECTRON_EXPORTS,
+  clipboard: { writeText: (text: string) => copied.push(text) },
   app: Object.assign(new EventEmitter(), {
     isPackaged: false,
     getPath: () => userData,

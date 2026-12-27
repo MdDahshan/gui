@@ -2637,9 +2637,10 @@ export class ChatController extends EventEmitter<ChatEvents> {
         if (this.agent === agent && this.live(epoch) && !this.active) this.startOwnTurn(agent)
       },
       onNoCheck: () => {
-        if (this.agent !== agent || !this.live(epoch)) return
+        if (this.agent !== agent || !this.live(epoch)) return false
         askWithoutCheck(this.root)
         this.followPolicyNow(agent)
+        return this.asksForCheck
       },
     })
     this.agent = agent
@@ -2868,9 +2869,14 @@ export class ChatController extends EventEmitter<ChatEvents> {
       .catch((error: unknown) => console.error('[gui] mode change failed', error))
   }
 
-  /** Says once why the chat asks when its project is in Auto (auto-approve.ts `askWithoutCheck`). */
+  /** It asks for want of Claude's safety check, in a project in Auto (auto-approve.ts `askWithoutCheck`) */
+  private get asksForCheck() {
+    return !this.meta.autoApprove && isAutoApprove(this.root)
+  }
+
+  /** Says once why the chat asks (`asksForCheck`). */
   private sayNoCheck(record: TurnRecord) {
-    if (this.saidNoCheck || this.meta.autoApprove || !isAutoApprove(this.root)) return
+    if (this.saidNoCheck || !this.asksForCheck) return
     this.saidNoCheck = true
     this.pushItem(record, {
       kind: 'notice',
@@ -2941,8 +2947,7 @@ export class ChatController extends EventEmitter<ChatEvents> {
     if (autoApprove && !triesAgain) this.answerWaitingAsAuto()
     const agent = this.agent
     if (!agent || !this.agentInfo) return
-    const checkMissing = !autoApprove && isAutoApprove(this.root)
-    if (triesAgain || checkMissing) this.followPolicyNow(agent)
+    if (triesAgain || this.asksForCheck) this.followPolicyNow(agent)
     else if (!this.active) void this.applySettings(agent, null)
   }
 

@@ -1,12 +1,15 @@
 import assert from 'node:assert/strict'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { setTimeout as sleep } from 'node:timers/promises'
 import type { TurnItem } from '../../src/shared/types'
-import type { Act, ClaudePlan } from '../fixtures/fake-claude'
+import { type Act, type ClaudePlan, warningText } from '../fixtures/fake-claude'
 import {
   type Chat,
   cleanUp,
+  copied,
   end,
+  history,
   noVersions,
   open,
   planFile,
@@ -45,6 +48,8 @@ const cards = (turn: Turn) =>
   (turn?.items ?? []).flatMap((item) => (item.kind === 'permission' ? [item] : []))
 const waiting = (turn: Turn) => cards(turn).find((card) => card.resolved === null)
 const mode = ({ meta }: Chat) => (meta().autoApprove ? 'Auto' : 'Ask')
+const texts = (turn: Turn) =>
+  (turn?.items ?? []).flatMap((item) => (item.kind === 'text' ? [item.text] : []))
 /** What Claude does with the next message. */
 const next = (does: Act[], more: Partial<ClaudePlan> = {}) =>
   replan({ does, ...more } as ClaudePlan as never)
@@ -176,6 +181,77 @@ try {
       )
     },
   )
+
+  // Claude's own warning that nobody can be asked isn't shown where the line says who is, not even
+  // for the moment before the refusal, nor in what's kept or copied. The rest of what Claude says
+  // is, word for word.
+  for (const warning of ['slow', 'overtaken'] as const) {
+    await withClaude(
+      ['says:I build ', 'warns:other', 'says:it.', 'run:build', 'says:I could not.'],
+      async (chat) => {
+        const { controller, file, turn, over } = chat
+        const seen: string[] = []
+        controller.on('turn', () => seen.push(...texts(turn())))
+        controller.send('Build it')
+        if (warning === 'slow') {
+          await until('Claude warned', () => steps().includes('warned'))
+          await sleep(100)
+          end('hear')
+        }
+        await over()
+        const said = `I build ${warningText('other')}it.I could not.`
+        assert.deepEqual([texts(turn()).join(''), lines(turn())], [said, [LINE]])
+        controller.copyReply(turn()?.id ?? '')
+        await controller.dispose()
+        const kept = await history.loadHistory(file)
+        assert.ok(copied.at(-1)?.startsWith('I build '))
+        for (const text of [...seen, String(copied.at(-1)), JSON.stringify(kept)])
+          assert.ok(!text.includes('Nobody can be asked'), text)
+      },
+      { warning },
+    )
+  }
+
+  // It's shown, in its place, where the line isn't: in a project that was put in Ask, with no refusal
+  // after it, and from a Claude Code that has no mark for it.
+  await withClaude(['says:Hello.'], async (chat) => {
+    const { controller, root, turn, over } = chat
+    const said = () => turn()?.items.map((item) => ('text' in item ? item.text : item.kind))
+    controller.send('Hello')
+    await over()
+    setAutoApprove(root, false)
+    next(['plan', 'says:I build it.', 'run:build', 'says:I could not.'])
+    controller.send('Plan it')
+    await over()
+    assert.deepEqual(said(), [`I build it.${warningText('noCheck')}I could not.`])
+    next(['warns:noCheck', 'says:Now.', 'approve', 'warns:noCheck', 'run:build', 'warns:noCheck'], {
+      check: true,
+    })
+    controller.send('Build it')
+    await answer(chat, 'Plan', 'default')
+    await until('the question', () => waiting(turn())?.title === 'build')
+    const warned = warningText('noCheck')
+    assert.deepEqual(said(), [`${warned}Now.`, 'permission', warned, 'permission'])
+    await answer(chat, 'build', 'yes')
+    await over()
+    assert.deepEqual(said()?.slice(4), [warned])
+  })
+  await withClaude(
+    ['run:build'],
+    async ({ controller, turn, over }) => {
+      controller.send('Build it')
+      await over()
+      assert.deepEqual([texts(turn()), lines(turn())], [[warningText('noCheck')], [LINE]])
+    },
+    { warning: 'unmarked' },
+  )
+  // So is what it says as it gives up.
+  await withClaude(['plan', ...Array(12).fill('run:build')], async ({ controller, turn, over }) => {
+    controller.send('Plan it')
+    await over()
+    assert.equal(turn()?.status, 'error')
+    assert.deepEqual([texts(turn()), lines(turn())], [[warningText('stopped')], [LINE]])
+  })
 
   // Another refusal changes nothing: a rule, the check's own no, an outage, other words.
   await withClaude(

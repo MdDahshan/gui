@@ -216,8 +216,11 @@ export interface AgentHandlers {
   onExit(error: DetailedError): void
   /** The agent asks its model: it works on something, also between messages (`AgentSession.working`) */
   onAsking?(): void
-  /** Claude refused something because the safety check its Auto needs doesn't run here (`NO_CHECK`) */
-  onNoCheck?(): void
+  /**
+   * Claude refused something because the safety check its Auto needs doesn't run here (`NO_CHECK`).
+   * True when the chat asks from now on and says why, so that Claude's own warning isn't shown.
+   */
+  onNoCheck?(): boolean
 }
 
 export interface AgentInfo {
@@ -419,6 +422,12 @@ function claudeMessage(params: unknown) {
  */
 const NO_CHECK = /^auto_mode_(stop_)?no_check_in_session$/
 
+/**
+ * Claude Code's mark on the warning it gives once, right before the first such refusal. It says
+ * that nobody can be asked, which is wrong as soon as the chat asks.
+ */
+const NO_CHECK_WARNING = 'auto_mode_no_server_check'
+
 /** By version of Claude Code, whether it says when it's idle, once Gui knows (`stopIgnored`). */
 const saysIdle = new Map<string, boolean>()
 
@@ -454,6 +463,11 @@ export class AgentSession {
   /** The Ask or Auto the session started with (see StartOptions.permissions) */
   private startedWith: PermissionPolicy | undefined
   private withoutCheck = false
+  /**
+   * Claude's warning that its safety check doesn't run here (`NO_CHECK_WARNING`), and what the chat
+   * would show of it: held back until the refusal that follows says whether it's wanted.
+   */
+  private warning: { text: string; held?: acp.SessionUpdate; unwanted?: boolean } | null = null
   /** A greeting the agent sends unprompted once the session starts (see sessionGreeting) */
   private greeting: string | null = null
   /** The session's settings and modes, as the agent last reported them */
@@ -586,11 +600,13 @@ export class AgentSession {
           if (from === null && shown.sessionUpdate === 'current_mode_update') {
             this.rememberMode(shown.currentModeId)
           }
-          if (this.isGreeting(shown)) continue
+          if (this.isGreeting(shown) || this.holdsBack(shown)) continue
+          if (from === null) this.showWarning()
           this.handlers.onUpdate(shown, from)
         }
       })
       .onRequest(acp.methods.client.session.requestPermission, (ctx) => {
+        this.showWarning()
         return new Promise<acp.RequestPermissionResponse>((resolve) => {
           this.handlers.onPermission(
             ctx.params,
@@ -914,7 +930,9 @@ export class AgentSession {
     const { connection, sessionId } = this
     if (!connection || !sessionId) throw new Error('Agent is not running')
     const response = await this.untilExit(
-      connection.agent.request(acp.methods.agent.session.prompt, { sessionId, prompt: blocks }),
+      connection.agent
+        .request(acp.methods.agent.session.prompt, { sessionId, prompt: blocks })
+        .finally(() => this.showWarning()),
     ).catch((error: unknown) => {
       // A login can expire mid-session (an OAuth refresh that fails): say so, with how to
       // sign in, rather than the agent's bare "Authentication required".
@@ -1047,11 +1065,34 @@ export class AgentSession {
     return { action: 'accept', content }
   }
 
+  /** Whether `update` is Claude's warning (`warning`), which isn't shown now, if at all. */
+  private holdsBack(update: acp.SessionUpdate) {
+    const { warning } = this
+    if (!warning || update.sessionUpdate !== 'agent_message_chunk') return false
+    if (update.content.type !== 'text' || !update.content.text.includes(warning.text)) return false
+    this.warning = warning.unwanted ? null : { ...warning, held: update }
+    return true
+  }
+
+  /** Shows the warning held back, in its place: before whatever comes next. */
+  private showWarning() {
+    const held = this.warning?.held
+    if (!held) return
+    this.warning = null
+    this.handlers.onUpdate(held, null)
+  }
+
   private hearClaude(message: Record<string, unknown>) {
     const { subtype, state, status, claude_code_version, decision_reason_code } = message
     if (subtype === 'init') this.version = String(claude_code_version)
-    if (subtype === 'permission_denied' && NO_CHECK.test(String(decision_reason_code)))
-      this.handlers.onNoCheck?.()
+    if (subtype === 'informational' && message.tag === NO_CHECK_WARNING)
+      this.warning = { text: String(message.content) }
+    if (subtype === 'permission_denied' && NO_CHECK.test(String(decision_reason_code))) {
+      const unwanted = this.handlers.onNoCheck?.() ?? false
+      if (!unwanted) this.showWarning()
+      // It can still be on its way here (see the first handler in `start`).
+      else if (this.warning) this.warning = this.warning.held ? null : { ...this.warning, unwanted }
+    }
     if (subtype === 'session_state_changed') {
       // Only what's known to be work counts, so another word for idle holds nothing up.
       const working = state === 'running' || state === 'requires_action'
