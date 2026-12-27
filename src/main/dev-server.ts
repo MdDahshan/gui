@@ -25,6 +25,7 @@ import { expoEnv, expoServerAt, takeExpoPort } from './expo-server'
 import { isForOtherSystem } from './installed-packages'
 import { commandShell, wslShell } from './os'
 import { Output } from './output'
+import { answerPortQuestion } from './port-question'
 import {
   expectListeners,
   listenersOf,
@@ -110,7 +111,9 @@ const PLAIN_COMMAND = /^(?!if )[\w@.:\\/-]+( [\w@.:\\/-]+)*$/i
 /** The frames of npm's progress spinner, which it leaves in front of the next line. */
 const SPINNER = /^[\s\u2800-\u28ff]+/
 
-const stripAnsi = (text: string) => text.replace(ANSI, '')
+/** Spaces, as a Windows terminal prints several in a row: it moves the cursor over them. */
+const MOVED_OVER = new RegExp(`${ESC}\\[\\d*C`, 'g')
+const stripAnsi = (text: string) => text.replace(MOVED_OVER, ' ').replace(ANSI, '')
 
 let lastLogsId = 0
 
@@ -352,6 +355,8 @@ export class DevServer extends EventEmitter<DevServerEvents> {
       return
     }
     if (taken) this.onEnd(proc, () => taken.release())
+    // An address set in Gui is where the app has to be.
+    if (!url) answerPortQuestion(proc, () => this.looking(run) && !this.stopping)
     if (expoPort && url) void this.waitForExpo(url, expoPort, run)
     else if (url) {
       this.update({ url })
