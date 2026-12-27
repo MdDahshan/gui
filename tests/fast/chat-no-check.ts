@@ -1,9 +1,6 @@
 import assert from 'node:assert/strict'
-import { writeFileSync } from 'node:fs'
-import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
-import type { TurnItem } from '../../src/shared/types'
-import { type Act, type ClaudePlan, warningText } from '../fixtures/fake-claude'
+import { type Act, warningText } from '../fixtures/fake-claude'
 import {
   type Chat,
   cleanUp,
@@ -12,60 +9,25 @@ import {
   history,
   noVersions,
   open,
-  planFile,
-  replan,
-  scene,
   steps,
   times,
   until,
-  userData,
 } from './agent-chat'
-
-// Claude is fixtures/fake-claude.ts here, with the modes and settings of the real one.
-const standIns = join(userData, 'stand-ins.json')
-writeFileSync(
-  standIns,
-  JSON.stringify({
-    claude: {
-      command: process.execPath,
-      args: [join(import.meta.dirname, '..', 'fixtures', 'fake-claude.ts')],
-      env: { FAKE_LOG: join(userData, 'log'), FAKE_PLAN: planFile },
-    },
-  }),
-)
-process.env.GUI_AGENT_STAND_INS = standIns
-const { agentHealth } = await import('../../src/main/agent-status')
-const { isAutoApprove, setAutoApprove } = await import('../../src/main/auto-approve')
-const health = agentHealth as unknown as { set: (id: string, patch: object) => void }
-health.set('claude', { status: 'ready' })
+import {
+  answer,
+  cards,
+  isAutoApprove,
+  lines,
+  mode,
+  next,
+  setAutoApprove,
+  texts,
+  waiting,
+  withClaude,
+} from './claude-chat'
 
 const LINE = 'Claude’s safety check isn’t available here, so this chat asks before each command.'
 
-type Turn = { items: TurnItem[] } | undefined
-const lines = (turn: Turn) =>
-  (turn?.items ?? []).flatMap((item) => (item.kind === 'notice' ? [item.text] : []))
-const cards = (turn: Turn) =>
-  (turn?.items ?? []).flatMap((item) => (item.kind === 'permission' ? [item] : []))
-const waiting = (turn: Turn) => cards(turn).find((card) => card.resolved === null)
-const mode = ({ meta }: Chat) => (meta().autoApprove ? 'Auto' : 'Ask')
-const texts = (turn: Turn) =>
-  (turn?.items ?? []).flatMap((item) => (item.kind === 'text' ? [item.text] : []))
-/** What Claude does with the next message. */
-const next = (does: Act[], more: Partial<ClaudePlan> = {}) =>
-  replan({ does, ...more } as ClaudePlan as never)
-/** Waits for the card asking about `title`, and answers it. */
-async function answer(chat: Chat, title: string, option: string) {
-  await until(`asked about ${title}`, () => waiting(chat.turn())?.title === title)
-  chat.controller.respondPermission(chat.turn()?.id ?? '', waiting(chat.turn())?.id ?? '', option)
-}
-/** A chat with Claude in a project in Auto, as every project is to start with. */
-const withClaude = (does: Act[], act: (chat: Chat) => Promise<void>, more?: Partial<ClaudePlan>) =>
-  scene({ does, ...more } as ClaudePlan as never, async (chat) => {
-    setAutoApprove(chat.root, true)
-    await chat.controller.setAgent('claude')
-    assert.equal(mode(chat), 'Auto')
-    await act(chat)
-  })
 /** Its first message, up to where the chat went over to Ask. */
 async function refused(chat: Chat, said = 1) {
   chat.controller.send('Build it')
@@ -228,7 +190,7 @@ try {
       check: true,
     })
     controller.send('Build it')
-    await answer(chat, 'Plan', 'default')
+    await answer(chat, 'Plan', 'exit-plan-default')
     await until('the question', () => waiting(turn())?.title === 'build')
     const warned = warningText('noCheck')
     assert.deepEqual(said(), [`${warned}Now.`, 'permission', warned, 'permission'])
@@ -326,7 +288,7 @@ try {
     controller.send('Build it')
     await until('the plan', () => waiting(turn())?.title === 'Plan')
     assert.deepEqual(starts(), once)
-    await answer(chat, 'Plan', 'auto')
+    await answer(chat, 'Plan', 'exit-plan-auto')
     await until('Claude asks', () => steps().includes('mode:default'))
     end('go')
     await answer(chat, 'test', 'yes')
@@ -356,7 +318,7 @@ try {
       assert.equal(mode(chat), 'Auto')
       end('go')
       await answer(chat, 'last', 'no')
-      await answer(chat, 'Plan', 'auto')
+      await answer(chat, 'Plan', 'exit-plan-auto')
       await over()
       assert.deepEqual([turn()?.status, mode(chat)], ['done', 'Ask'])
       assert.deepEqual(lines(turn()), [LINE, LINE])

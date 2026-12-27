@@ -61,6 +61,7 @@ import { declaresOwnPermissions, opensWebsites, type PermissionPolicy, startsEar
 import { trackTurn } from './analytics'
 import { turnStage } from './analytics-queue'
 import {
+  answerInAuto,
   askWithoutCheck,
   autoApproval,
   editApproval,
@@ -1560,9 +1561,11 @@ export class ChatController extends EventEmitter<ChatEvents> {
     if (!resolve) return
     this.permissions.delete(key)
     this.syncKeepAwake()
-    resolve(optionId)
     const record = this.records.find((r) => r.turn.id === turnId)
     const item = record?.turn.items.find((i) => i.id === itemId)
+    const options = item?.kind === 'permission' ? item.options : []
+    const inAuto = this.meta.autoApprove && !this.agent?.refusedAuto
+    resolve(inAuto && optionId ? answerInAuto(options, optionId) : optionId)
     if (record && item?.kind === 'permission') {
       item.resolved = optionId ?? 'cancelled'
       this.flushTurn(record)

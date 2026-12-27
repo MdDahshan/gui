@@ -1,6 +1,6 @@
 import type { PermissionOption, RequestPermissionRequest } from '@agentclientprotocol/sdk'
 import { autoOption } from '../shared/auto-answer'
-import type { AgentId } from '../shared/types'
+import type { AgentId, PermissionChoice } from '../shared/types'
 import { getPrefs, prefsEvents, setPrefs } from './prefs'
 import { mainWorktreeRoot } from './worktree'
 
@@ -171,6 +171,20 @@ export function requestPaths(request: RequestPermissionRequest): string[] {
  */
 export function autoApproval(request: RequestPermissionRequest): string | null {
   return autoOption({ kind: request.toolCall.kind, options: request.options })
+}
+
+/** Claude's approval of its plan that goes on in its own Auto (claude-agent-acp). */
+const PLAN_IN_AUTO = 'exit-plan-auto'
+
+/**
+ * What the agent hears when the user picks `optionId` in Auto. "Allow" on Claude's plan is its
+ * "manually approve edits", after which Claude asks about each command, and Gui would say yes
+ * without anything having looked at it. Claude goes on in its own Auto instead, whose safety check
+ * looks at each action from the first one on. Where it doesn't offer that, "Allow" stays as it is.
+ */
+export function answerInAuto(options: readonly PermissionChoice[], optionId: string) {
+  const allows = options.some((o) => o.optionId === optionId && o.kind === 'allow_once')
+  return allows && options.some((o) => o.optionId === PLAN_IN_AUTO) ? PLAN_IN_AUTO : optionId
 }
 
 /**

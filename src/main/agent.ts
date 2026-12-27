@@ -463,6 +463,8 @@ export class AgentSession {
   /** The Ask or Auto the session started with (see StartOptions.permissions) */
   private startedWith: PermissionPolicy | undefined
   private withoutCheck = false
+  /** It didn't take the mode Auto wants: some accounts have no auto mode, though the adapter offers it */
+  refusedAuto = false
   /**
    * Claude's warning that its safety check doesn't run here (`NO_CHECK_WARNING`), and what the chat
    * would show of it: held back until the refusal that follows says whether it's wanted.
@@ -923,6 +925,7 @@ export class AgentSession {
         failures.push(errorDetail(error))
       }
     }
+    if (policy === 'auto') this.refusedAuto = failures.length > 0
     return failures
   }
 

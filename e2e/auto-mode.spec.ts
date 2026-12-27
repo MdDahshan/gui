@@ -19,6 +19,8 @@ const BASIC = 'SCENARIO=basic Run the tests, then edit a file outside the projec
 const CAREFUL = 'SCENARIO=careful Look around and tidy up'
 /** Asks to run four commands, one after the other. */
 const MANY = 'SCENARIO=many Build, lint, test and deploy'
+/** Asks to go ahead with a plan, with Claude's answers to it, then to run a command. */
+const PLAN = 'SCENARIO=plan Plan it, then test it'
 /** Asks a question of its own (an elicitation form), as Claude's AskUserQuestion does. */
 const ASK = 'SCENARIO=question Tidy up the dev pages'
 
@@ -44,6 +46,19 @@ const SCENARIOS = {
     title: 'npm run ' + name,
     kind: 'execute',
   })),
+  plan: [
+    {
+      toolCallId: 'plan-1',
+      title: 'Ready to code?',
+      kind: 'switch_mode',
+      options: [
+        { optionId: 'exit-plan-default', name: 'Yes, manually approve edits', kind: 'allow_once' },
+        { optionId: 'exit-plan-auto', name: 'Yes, and use auto mode', kind: 'allow_always' },
+        REJECT,
+      ],
+    },
+    { toolCallId: 'run-1', title: 'npm test', kind: 'execute' },
+  ],
   careful: [
     // The user decides these: a plan approval, and a request with no way to allow it once.
     { toolCallId: 'plan-1', title: 'Ready to code?', kind: 'switch_mode' },
@@ -542,6 +557,47 @@ test('Auto mode answers flagged requests, outside reads and sensitive edits, but
     chose(0, 'read-in-1', 'allow'),
     chose(0, 'search-1', 'allow'),
     chose(0, 'edit-in-1', 'allow'),
+  ])
+})
+
+test("Allow on Claude's plan goes on in Claude's own Auto, and in Ask it asks about the command", async ({
+  launch,
+}) => {
+  const session = await launch({ fixture: 'vite' })
+  await session.declineConsentDialogs()
+  const agent = await useAgent(session)
+  const { chat } = session
+  /** Sends the plan in turn `index` and clicks "Allow", one of the card's two buttons. */
+  const allowPlan = async (index: number) => {
+    expect(await send(chat, PLAN)).toBe(true)
+    const { card } = await openCard(session, index, 'switch_mode')
+    const plan = chat.locator(`[data-permission="${card.id}"]`)
+    await expect(plan.getByRole('button')).toHaveText([/^Don’t allow/, /^Allow/])
+    await plan.getByRole('button', { name: /^Allow/ }).click()
+    return plan
+  }
+
+  const plan = await allowPlan(0)
+  const { turn } = await session.waitForTurn(0)
+  await chat.getByRole('button', { name: '2 steps' }).click()
+  await expect(plan).toHaveText('Allowed')
+  expect(cardsIn(turn.items).map(shown)).toEqual([
+    { toolKind: 'switch_mode', resolved: 'exit-plan-default' },
+  ])
+  expect(agent.outcomes(0)).toEqual([
+    chose(0, 'plan-1', 'exit-plan-auto'),
+    chose(0, 'run-1', 'allow'),
+  ])
+  await expect(autoChip(chat)).toHaveText('Auto')
+
+  await autoChip(chat).click()
+  await autoModeIs(session, false)
+  await allowPlan(1)
+  await answer(session, await openCard(session, 1, 'execute'), 'reject')
+  await session.waitForTurn(1)
+  expect(agent.outcomes(1)).toEqual([
+    chose(1, 'plan-1', 'exit-plan-default'),
+    chose(1, 'run-1', 'reject'),
   ])
 })
 

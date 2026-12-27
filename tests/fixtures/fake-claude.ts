@@ -16,6 +16,11 @@ export interface ClaudePlan {
   /** It takes another mode only once the test says so ('more') */
   slow?: boolean
   /**
+   * It has no auto mode: turned off in its settings ('none'), or not for this account, which it only
+   * says when it's asked for that mode ('refused')
+   */
+  auto?: 'none' | 'refused'
+  /**
    * How its warning that the check is missing differs: the refusal follows only once the test says
    * so ('hear'), it gets ahead of the warning's text, or this Claude Code puts no mark on it.
    */
@@ -60,6 +65,11 @@ const DENIALS = {
   other: { decision_reason_type: 'classifier', message: NO_CHECK },
 }
 const MODES = ['default', 'acceptEdits', 'plan', 'auto']
+/** The adapter's answers to a plan, and the mode each goes on in. "Allow" in Gui is the first. */
+const PLAN_ANSWERS: Record<string, string> = {
+  'exit-plan-default': 'default',
+  'exit-plan-auto': 'auto',
+}
 /** Refusals in a row that end the turn */
 const TOO_MANY = 10
 
@@ -71,7 +81,7 @@ if (import.meta.main) {
   let sessionId = `session-${process.pid}`
   const write = (message: object) =>
     process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', ...message })}\n`)
-  let mode = 'auto'
+  let mode = read().auto ? 'default' : 'auto'
   let checksPlans = true
   let refusals = 0
   let cancelled = false
@@ -85,7 +95,10 @@ if (import.meta.main) {
       category: 'mode',
       type: 'select',
       currentValue: mode,
-      options: MODES.map((value) => ({ value, name: value })),
+      options: MODES.filter((value) => value !== 'auto' || read().auto !== 'none').map((value) => ({
+        value,
+        name: value,
+      })),
     },
   ]
   const setMode = (next: string) => {
@@ -181,11 +194,10 @@ if (import.meta.main) {
       else if (what === 'denied') denied(DENIALS[detail as keyof typeof DENIALS])
       else if (what === 'wait') await waitFor(detail)
       else {
-        const options: [string, string][] = [
-          ['default', 'allow_once'],
-          ['auto', 'allow_always'],
-        ]
-        setMode(what === 'plan' ? 'plan' : ((await ask('switch_mode', 'Plan', options)) ?? mode))
+        const options: [string, string][] = [['exit-plan-default', 'allow_once']]
+        if (read().auto !== 'none') options.push(['exit-plan-auto', 'allow_always'])
+        const answer = what === 'plan' ? null : await ask('switch_mode', 'Plan', options)
+        setMode(what === 'plan' ? 'plan' : (PLAN_ANSWERS[answer ?? ''] ?? mode))
         const update = { sessionUpdate: 'config_option_update', configOptions: configOptions() }
         write({ method: 'session/update', params: { sessionId, update } })
       }
@@ -201,6 +213,10 @@ if (import.meta.main) {
     if (read().slow) {
       log('asked for a mode')
       while (!existsSync(finish(planFile, 'more'))) await sleep(10)
+    }
+    if (value === 'auto' && read().auto === 'refused') {
+      const message = 'Cannot set permission mode to auto: auto mode is unavailable for your plan'
+      return write({ id, error: { code: -32603, message } })
     }
     setMode(value)
     write({ id, result: { configOptions: configOptions() } })
