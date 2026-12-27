@@ -1,4 +1,4 @@
-import { afterAll, afterEach, describe, expect, mock, test } from 'bun:test'
+import { afterAll, afterEach, beforeEach, describe, expect, mock, test } from 'bun:test'
 import { type ChildProcess, spawn } from 'node:child_process'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
@@ -10,6 +10,7 @@ import * as shellEnv from '../src/main/shell-env'
 import { describeServer, startupFailure } from '../src/main/startup'
 import { parseCharacters } from '../src/main/windows-processes'
 import type { DevServerState, ProjectInfo } from '../src/shared/types'
+import { LSOF_WAIT_MS, lsofAnswers } from './lsof-answers'
 
 // What starts here runs in a plain shell, not the login shell, and in pipes: Bun has no terminals.
 const realShellEnv = { ...shellEnv }
@@ -211,6 +212,8 @@ server.listen(0, '127.0.0.1', () => console.log(server.address().port))`,
 const ended = (child: ChildProcess) => child.exitCode !== null || child.signalCode !== null
 
 describe('stopping an app Gui didn’t start', () => {
+  beforeEach(lsofAnswers, LSOF_WAIT_MS)
+
   test('only the one at that address, and only when it works in the project’s folder', async () => {
     // é is in most of Windows' code pages, 東京 in few.
     const shop = scratch('café 東京 shop')
@@ -251,6 +254,8 @@ describe('stopping an app Gui didn’t start', () => {
 const SLOW = process.platform === 'win32' ? 30_000 : 5000
 
 describe('a start that finds the app running', () => {
+  beforeEach(lsofAnswers, LSOF_WAIT_MS)
+
   /** Runs a start command that prints `lines` and ends with `code`; the states it went through. */
   async function start(
     folder: string,

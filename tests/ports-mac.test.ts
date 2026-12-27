@@ -1,10 +1,11 @@
-import { afterEach, describe, expect, test } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { execFile } from 'node:child_process'
 import { once } from 'node:events'
 import { type AddressInfo, connect, createServer, type Server } from 'node:net'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { listenersOf, listenersOn, loopbackBeside, type PortListener } from '../src/main/ports'
+import { LSOF_WAIT_MS, lsofAnswers } from './lsof-answers'
 
 /*
  * A Mac lets two programs have one port, one of them for every address and one for 127.0.0.1
@@ -36,6 +37,8 @@ const ask = (host: string, port: number) =>
 const pid = process.pid
 
 describe.skipIf(process.platform !== 'darwin')('a port two programs have', () => {
+  beforeEach(lsofAnswers, LSOF_WAIT_MS)
+
   test.each(['127.0.0.1', '::1'])('ours for every address, theirs on %s', async (theirs) => {
     const port = await serve('ours', '::')
     await serve('theirs', theirs, port)
