@@ -299,6 +299,11 @@ const RESET_SETTLE_MS = 5000
 const CANCEL_SETTLE_MS = 10_000
 /** How often it asks again meanwhile, while the agent says it's still working. */
 const CANCEL_AGAIN_MS = 500
+/**
+ * And once it has answered, the subagents it had at work get this long to say that they've ended.
+ * They take a few hundredths of a second; one that never says so doesn't cost the user the agent.
+ */
+const SUBAGENTS_SETTLE_MS = 2000
 /** How often a turn looks whether an agent that has answered and still works is there (`atRest`). */
 const ALIVE_MS = 5000
 /**
@@ -2326,8 +2331,11 @@ export class ChatController extends EventEmitter<ChatEvents> {
               : 'The agent hit its output limit.',
         })
       }
-      if ((status === 'done' && record.atWork.size > 0) || agent.working) {
-        if (status === 'done') await this.subagentsDone(record, agent)
+      if (record.atWork.size > 0 || agent.working) {
+        // Also after Stop: the agent's own answer can come before the end of the subagents it had at
+        // work, which write until then.
+        const done = this.subagentsDone(record, agent)
+        await (stopped() ? Promise.race([done, sleep(SUBAGENTS_SETTLE_MS)]) : done)
         // Claude also goes straight on after its answer, with a command that had ended by then.
         await this.atRest(agent)
         if (stopped()) status = 'cancelled'

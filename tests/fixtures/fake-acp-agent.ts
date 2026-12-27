@@ -34,6 +34,8 @@ export interface FakePlan {
     nested?: boolean
     /** The agent only announces it: never says that it works, nor that it's done */
     quiet?: boolean
+    /** The agent works too, and only answers once it's cancelled: before the helper has ended */
+    busy?: boolean
     /** How long it takes to end once it's cancelled */
     endMs?: number
     /** Codex itself crashes when the test ends its work, and its adapter loses sight of it */
@@ -358,11 +360,10 @@ if (import.meta.main) {
       const { subagent } = plan
       if (subagent)
         report(params.sessionId, 'helper', subagent.quiet ? undefined : { state: 'running' })
-      write(
-        plan.fails
-          ? { id, error: { code: -32603, message: 'It broke' } }
-          : { id, result: { stopReason: 'end_turn' } },
-      )
+      const answer = (stopReason: string) => write({ id, result: { stopReason } })
+      if (plan.fails) write({ id, error: { code: -32603, message: 'It broke' } })
+      else if (subagent?.busy) cancels.set(params.sessionId, () => answer('cancelled'))
+      else answer('end_turn')
       if (subagent) void help(params.sessionId, subagent)
     } else if (method === '_session/steering') {
       log('steer')

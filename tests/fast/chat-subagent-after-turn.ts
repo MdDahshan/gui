@@ -4,6 +4,7 @@ import type { SubagentItem } from '../../src/shared/types'
 import { type FakePlan, finish } from '../fixtures/fake-acp-agent'
 import {
   agentPid,
+  alive,
   type Chat,
   cleanUp,
   end,
@@ -65,18 +66,34 @@ try {
   })
 
   // Stop reaches it, and holds back what waits. It may write until it has ended: the version after
-  // the message is taken then.
-  await scene({ subagent: { endMs: 300 } }, async ({ controller, turn, helper, meta, answered, over }) => {
-    await answered()
-    controller.send('And this')
-    await controller.cancel()
-    await over()
-    assert.equal(turn()?.status, 'cancelled')
-    assert.equal(helper()?.status, 'stopped')
-    assert.equal(meta().queuePauseReason, 'stopped')
-    // The agent and the helper are both told to stop, and the second may be read after its end.
-    const ends = steps().filter((step) => !step.startsWith('cancel:'))
-    assert.deepEqual(ends.slice(-2), ['end:helper', 'after'])
+  // the message is taken then, whether the agent itself had answered or only does on being stopped.
+  for (const busy of [false, true]) {
+    const subagent = { busy, endMs: 300 }
+    await scene({ subagent }, async ({ controller, turn, helper, meta, answered, over }) => {
+      await answered()
+      controller.send('And this')
+      await controller.cancel()
+      await over()
+      assert.equal(turn()?.status, 'cancelled')
+      assert.equal(helper()?.status, 'stopped')
+      assert.equal(meta().queuePauseReason, 'stopped')
+      // Both are told to stop, in either order with its end.
+      const ends = steps().filter((step) => !step.startsWith('cancel:'))
+      assert.deepEqual(ends.slice(-2), ['end:helper', 'after'])
+    })
+  }
+
+  // One that never says so holds it for two seconds, and the agent stays.
+  await scene({ subagent: { busy: true, endMs: 60_000 } }, async (chat) => {
+    await chat.answered()
+    const pid = agentPid()
+    const at = Date.now()
+    await chat.controller.cancel()
+    await chat.over()
+    assert.ok(Date.now() - at < 5000, 'Stop waited for the agent to be ended')
+    assert.equal(chat.turn()?.status, 'cancelled')
+    assert.equal(chat.helper()?.status, 'stopped')
+    assert.equal(alive(pid), true, 'the agent was ended')
   })
 
   // So does its own stop button; the message is then done.
