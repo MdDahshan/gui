@@ -531,10 +531,11 @@ function startMorphSampling({ BrowserWindow, WebContentsView }: ElectronModule) 
       view instanceof WebContentsView && view.webContents.getURL().endsWith('/chat.html'),
   )
   if (!chat || !(preview instanceof WebContentsView)) throw new Error('No chat or preview view')
-  const outer = clip?.getBounds() ?? { x: 0, y: 0 }
   const samples: MorphSample[] = []
   const sample = () => {
     const local = preview.getBounds()
+    // Docking on the left moves the clip too.
+    const outer = clip?.getBounds() ?? { x: 0, y: 0 }
     samples.push({
       chat: chat.getBounds(),
       preview: { ...local, x: local.x + outer.x, y: local.y + outer.y },
@@ -686,6 +687,28 @@ function dockedOn(session: GuiSession, side: 'left' | 'right') {
   }, `the chat docked on the ${side}`)
 }
 
+/** The chat floating, the preview at rest under it. */
+function floating(session: GuiSession) {
+  return waitFor(
+    async () =>
+      (await session.state()).sidebarWidth === 0 && !(await session.app.evaluate(morphing)),
+    'the chat floating',
+  )
+}
+
+/** Runs in the window's page: each of its frames takes 40 ms, as on a slow Mac, or no longer. */
+function drawSlowly(slowly: boolean) {
+  const page = window as { guiDrawsSlowly?: boolean }
+  page.guiDrawsSlowly = slowly
+  const draw = () => {
+    if (!page.guiDrawsSlowly) return
+    const until = performance.now() + 40
+    while (performance.now() < until);
+    requestAnimationFrame(draw)
+  }
+  requestAnimationFrame(draw)
+}
+
 test('dragged to an edge the chat docks there, and pulled off the sidebar it floats', async ({
   launch,
 }) => {
@@ -834,13 +857,21 @@ test('dragged to an edge the chat docks there, and pulled off the sidebar it flo
   await session.chat.mouse.click(spot.x, spot.y)
   expect((await session.state()).sidebarWidth).toBe(DOCK_WIDTH)
   await session.chat.getByRole('button', { name: 'Show as floating panel' }).click()
-  await waitFor(async () => (await session.state()).sidebarWidth === 0, 'the chat floating')
+  await floating(session)
 
-  // ⇧⌘D docks it again on the side it was last, and floats it.
+  // ⇧⌘D docks it again on the side it was last, and floats it. This time the window's page
+  // draws only now and then, as on a slow Mac: the chat and the preview still move as one.
+  await session.chrome.evaluate(drawSlowly, true)
+  const together = ({ chat, preview }: MorphSample) => ({ chat: chat.height, preview: preview.x })
+  await session.app.evaluate(startMorphSampling)
   await toggleDockShortcut(session)
   await dockedOn(session, 'left')
+  expectTogether('docking slowly', await session.app.evaluate(stopMorphSampling), together)
+  await session.app.evaluate(startMorphSampling)
   await toggleDockShortcut(session)
-  await waitFor(async () => (await session.state()).sidebarWidth === 0, 'the chat floating')
+  await floating(session)
+  expectTogether('floating slowly', await session.app.evaluate(stopMorphSampling), together)
+  await session.chrome.evaluate(drawSlowly, false)
 
   if (process.env.GUI_E2E_SHOTS === '1') await shootDockMorphs(session)
 })
