@@ -38,6 +38,8 @@ On the start screen, Gui shows your current agent and its next step:
 - **Update** runs the update command in a terminal for an agent that is too old for Gui. On Windows, copy the command and run it yourself.
 - **Change** opens **Settings → Agents** (⌘,), where you can switch off agents you do not use or add custom ones.
 
+If you install or sign in to an agent in a terminal, Gui notices when you come back. A message that failed because the agent wasn't installed or signed in then goes out by itself, for up to 10 minutes and unless you did something else in the chat.
+
 ### Supported agents
 
 | Agent | How Gui runs it | Sign in |
@@ -83,8 +85,9 @@ Nothing runs until you approve it. The first time you open a project, Gui shows 
 - Already run your dev server yourself (Rails, Django, Docker)? Click **Set** or **Change** next to **Dev server command**, choose **Already running**, and enter its address. If Gui is running your app, stop it first to see the card. Gui shows your app and reconnects when your server restarts, but never starts or stops it. Add your server's log file to see its output in Gui.
 - If your app has an address of its own, such as `https://myapp.test` from Laravel Herd, Valet, or DDEV, enter that the same way, or type it in the address bar. The first time, Gui asks **Is myapp.test your own app?** After **Yes, it's mine** it works like any local app: design mode, screenshots, and your agent. Gui remembers the answer for that project; change it in **Settings → Projects → App addresses**. The address has to lead to your own computer, so OrbStack's `*.orb.local` and virtual machines don't work yet.
 - If your app is already running outside Gui (Next.js, Astro, and Vite then refuse to start it twice), Gui says so. **Show it** connects to it for now. **Stop it and start here** ends it and starts your app in Gui; you only see it when Gui can tell that the app runs from this project's folder. In a project Gui has nothing to start for, **Show it** is offered on macOS and Linux for the one web page a program started in that folder serves.
+- On Windows, Gui can open a project inside WSL, but can't start it there yet. Run the command Gui shows in your WSL terminal, then click **Connect** and enter the address it prints. Install your agent on Windows.
 - If your dev server restarts while the page is loading, Gui waits and loads the page once your app answers.
-- Any app on a local dev server works. For React (Vite and Next.js), Svelte, Preact, Astro, and Expo, Gui also maps each element back to its source file and line.
+- Any app on a local dev server works. For React, Next.js, Svelte, SvelteKit, Preact, Astro, and Expo, Gui also maps each element back to its source file and line. For Vue and Nuxt it finds the file, and the line when that's certain.
 
 ### Tabs and notifications
 
@@ -168,7 +171,9 @@ Undo relies on local copies inside Gui's app data folder. Undo never commits, pu
 
 ### Queuing and steering messages
 
-Messages sent while an agent is working wait in a queue above the message box and run in order. You can edit, reorder, remove, or click **Send next** on queued messages. Clicking **Stop** (⌘.) stops the agent and pauses the queue.
+Messages sent while an agent is working wait in a queue above the message box and run in order. You can edit, reorder, remove, or click **Send next** on queued messages. Clicking **Stop** (⌘.) stops the agent and pauses the queue. A message stays Working until the subagents it started are done.
+
+When Claude Code goes on by itself, for example because a command it left running has ended, its reply shows with no message above it. You can stop it like any other, and undo it unless the reply says it can't be undone.
 
 With Claude Code and Codex, you can also steer an active reply mid-turn:
 
@@ -179,8 +184,10 @@ With Claude Code and Codex, you can also steer an active reply mid-turn:
 
 Use the Auto/Ask button in the composer (or press ⇧⌘A) to switch how Gui handles agent permission requests. Each project keeps its own setting.
 
-- **Auto** (default) approves each agent request once, never "always allow", covering edits, commands, reads, and opening websites. Your agent still asks its own questions, Claude Code still asks for plan approval, and Gui asks before changing start scripts.
-- **Ask** approves edits to ordinary source files in your project and asks you in chat before running commands, touching files outside the project, editing sensitive config, lockfile, or script files or the instructions agents go by (such as `AGENTS.md`), or opening websites. Press ⌘↩ to allow or ⌘⌫ to deny. After answering two requests in one turn, the next card offers **Turn on Auto**.
+- **Auto** (default) approves each agent request once, never "always allow", covering edits, commands, reads, and opening websites. Your agent still asks its own questions, Claude Code still asks for plan approval, and Gui asks before changing start scripts. Once you allow Claude's plan, Claude's own safety check looks at what it does, if your account has it. Where that check can't run, for example behind a company gateway, the chat asks before each command and says why, until you pick Auto again.
+- **Ask** approves edits to ordinary source files in your project and asks you in chat before running commands, touching files outside the project, editing sensitive config, lockfile, or script files or the instructions agents go by (such as `AGENTS.md`), or opening websites. Press ⌘↩ to allow or ⌘⌫ to deny. A chat with Claude that starts in Ask asks before commands while Claude plans, too. After answering two requests in one turn, the next card offers **Turn on Auto**.
+
+In both modes, Claude Code and Codex click, type, and scroll in your app without asking. Codex still has a click checked when it looks like it deletes, pays, sends, or publishes something, which Gui can only guess from names and icons.
 
 Amp, fx, Kiro, OpenCode, and Pi use their own settings to decide when to ask, so the composer shows their name instead of Auto/Ask. When they do ask, Auto approves and Ask prompts you.
 
@@ -243,7 +250,7 @@ Stopping attaches a playable clip to your next message. Your agent gets timestam
 
 ## Dev server, logs, and terminal
 
-The status dot at the left of the address bar shows your dev server's state. Click it to restart or stop the server, view logs, or open your app in a regular browser. If the server stops or crashes, the preview dims behind a card so a stale page never looks live, and console or build errors appear above the message box with a **Fix** button.
+The status dot at the left of the address bar shows your dev server's state. Click it to restart or stop the server, view logs, or open your app in a regular browser. If the server stops or crashes, the preview dims behind a card so a stale page never looks live, and console or build errors appear above the message box with a **Fix** button. An app that a mistake stopped starts again when you save the fix; on Linux, Gui only notices files right in the project's and the app's own folder.
 
 Press ⌘J to open the bottom drawer with dev server logs and built-in terminals:
 
@@ -304,6 +311,7 @@ Claude Code, Codex, Cursor, or T3 Code running outside Gui (in your terminal or 
 External agents act on Gui's front window while Gui is open and signed in:
 
 - Select elements in design mode in Gui, and your external agent reads them via `gui_selection`.
+- While an agent waits for you (`gui_wait_for_feedback`), select an element, write a message, and click **Send to terminal** by the message box. The agent gets both and replies in the terminal. It can't take pictures, recordings, or files, and it's off while several agents wait.
 - Agents can list and open recent projects or canvases (`gui_list`, `gui_open`, `gui_status`). Opening a project folder Gui has never seen asks you in Gui first, and projects still ask before starting a dev server.
 - Tabs opened by an external agent keep Gui's own chat and agent paused until you open chat (⌘B).
 - Shell commands, dev server restart and start-command changes, website opening, and variations stay exclusive to Gui's built-in agent.

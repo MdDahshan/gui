@@ -138,7 +138,8 @@ const shortcuts = [
   <p>
     When Gui opens, it shows your current agent with its next step. <strong>Install</strong> sets
     up Claude Code or Codex for you, and <strong>Sign in</strong> signs you in right inside Gui.
-    For other agents, Gui opens their install page and runs login in Terminal.
+    For other agents, Gui opens their install page and runs login in your terminal. If you install
+    or sign in to an agent in a terminal yourself, Gui notices when you come back.
   </p>
   <p>
     Gui also works with Cursor, OpenCode (1.0.0+), Amp, Grok Build, Kiro, Devin, Pi, Muse Code,
@@ -175,7 +176,10 @@ const shortcuts = [
       If a project has no lockfile and names no package manager, Gui uses npm, or Bun if your
       computer has Bun and no Node.js.
     </li>
-    <li>In a monorepo, Gui asks which app to preview.</li>
+    <li>
+      In a monorepo, Gui asks which app to preview. It also finds a web app in a folder of your
+      project, such as <code>frontend</code>, if the project has nothing else to start.
+    </li>
     <li>
       A linked git worktree starts with its main checkout’s settings, such as the start command,
       Auto or Ask, and guides. Changes you make there stay in that worktree, and Gui still asks
@@ -188,14 +192,33 @@ const shortcuts = [
       changed alone.
     </li>
     <li>
-      Any local web app works. For React (Vite and Next.js), Astro, and Expo, Gui also maps every
-      element back to its source file and line.
+      Any local web app works. For React, Next.js, Svelte, SvelteKit, Preact, Astro, and Expo, Gui
+      also finds the source file and line of each element. For Vue and Nuxt, it finds the file, and
+      the line when that’s certain.
     </li>
     <li>
-      Already run your dev server yourself (Rails, Django, Docker)? Click <strong>Set</strong> or{' '}
-      <strong>Change</strong> next to <strong>Dev server command</strong>, choose{' '}
+      No JavaScript? For Django, Flask, FastAPI, Streamlit, Gradio, Laravel, Hugo, and ASP.NET, and
+      on Mac and Linux for Rails and Jekyll, Gui shows the command it found, and{' '}
+      <strong>Start dev server</strong> runs it. Install the project’s own packages first. For
+      anything else, click <strong>Set</strong> and type the command.
+    </li>
+    <li>
+      Already run your dev server yourself, in a terminal or in Docker? Click <strong>Set</strong>{' '}
+      or <strong>Change</strong> next to <strong>Dev server command</strong>, choose{' '}
       <strong>Already running</strong>, and enter its address. If Gui is running your app, stop it
       first to see the card. Gui never starts or stops your server.
+    </li>
+    <li>
+      An app at an address like <code>https://myapp.test</code> (Laravel Herd, Valet, DDEV, or your
+      own hosts file) works too: enter the address the same way, or type it in the address bar. Gui
+      asks once whether it’s your own app; change your answer in{' '}
+      <strong>Settings&nbsp;→ Projects&nbsp;→ App addresses</strong>. The address has to lead to
+      your own computer.
+    </li>
+    <li>
+      On Windows, Gui can open a project inside WSL, but can’t start it there yet. Run the command
+      Gui shows in your WSL terminal, then click <strong>Connect</strong> and enter the address it
+      prints. Install your agent on Windows.
     </li>
     <li>
       If your app is already running outside Gui (Next.js, Astro, and Vite then refuse to start it
@@ -276,7 +299,7 @@ const shortcuts = [
     <li>
       To edit text in place, turn design mode on, double-click the text, and type. Press Return or
       click away to save, or Esc to revert. Gui writes plain JSX, Astro, and HTML text directly
-      into your source file and hands more complex copy to your agent.
+      into your source file where it’s sure of the place, and hands the rest to your agent.
     </li>
     <li>
       On macOS 26+, press ⌥⌘V (or click the microphone beside Design mode) for{' '}
@@ -382,15 +405,22 @@ const shortcuts = [
       <strong>Auto (default):</strong> approves each agent request once, never “always allow”,
       covering edits, commands, reads, and opening websites. Your agent still asks its own
       questions, Claude Code still asks to approve plans, and Gui asks before changing how your app
-      starts.
+      starts. Where Claude’s own safety check can’t run, for example behind a company gateway, the
+      chat asks before each command and says why.
     </li>
     <li>
       <strong>Ask:</strong> approves edits to ordinary project source files and asks you in chat
-      about commands, files outside the project, sensitive config files, instructions for agents
-      (such as <code>AGENTS.md</code>), and websites. Press ⌘↩ to allow or ⌘⌫ to deny; after two
+      about commands (also while Claude plans, in a chat you start in Ask), files outside the
+      project, sensitive config files, instructions for agents (such as <code>AGENTS.md</code>),
+      and websites. Press ⌘↩ to allow or ⌘⌫ to deny; after two
       prompts in one turn, the next card offers <strong>Turn on Auto</strong>.
     </li>
   </ul>
+  <p>
+    In both modes, Claude Code and Codex click, type, and scroll in your app without asking. Codex
+    still has a click checked when it looks like it deletes, pays, sends, or publishes something,
+    but Gui can only guess that from names and icons.
+  </p>
   <p>
     Amp, fx, Kiro, OpenCode, and Pi decide when to ask using their own settings, so the composer
     shows their name in place of Auto/Ask. When they do ask, Auto approves and Ask prompts you. You
@@ -612,6 +642,11 @@ const shortcuts = [
       skip tokens on your own tailnet devices.
     </li>
   </ol>
+  <p>
+    When such an agent is waiting for you in Gui, select an element, write a message, and click{' '}
+    <strong>Send to terminal</strong> by the message box. The agent gets both and replies in the
+    terminal. Pictures and files can’t go along.
+  </p>
   <p>
     External agents work on Gui’s front window while you are signed in. They can also list and open
     your recent projects or canvases without starting Gui’s own chat until you press ⌘B; folders
