@@ -11,6 +11,14 @@ export interface Release {
 
 export const releases: Release[] = [
   {
+    version: '0.1.0-alpha.58',
+    date: '2026-12-28',
+    changes: [
+      'Brings everything in 0.1.0-alpha.57 to Linux, where that version wasn’t released: one of our own tests stopped its Linux build, though Gui itself was fine. The notes for 0.1.0-alpha.57 start with what’s new on Linux.',
+      'Nothing changes on Mac or Windows.',
+    ],
+  },
+  {
     version: '0.1.0-alpha.57',
     date: '2026-12-28',
     changes: [
