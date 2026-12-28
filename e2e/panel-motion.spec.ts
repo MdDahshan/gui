@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Rect } from '../src/shared/types'
-import { sleep, waitFor } from './helpers/env'
+import { DROPS_FRAMES, dropsFrames, sleep, waitFor } from './helpers/env'
 import type { GuiSession } from './helpers/session'
 import { expect, test } from './helpers/test'
 
@@ -364,6 +364,7 @@ async function setSelecting(session: GuiSession, on: boolean) {
 test('picking morphs the panel into its bubble and back along the same path', async ({
   launch,
 }, testInfo) => {
+  test.skip(dropsFrames, DROPS_FRAMES)
   const session = await launch({ fixture: 'vite', prefs: BOTTOM_LEFT_PREFS })
   const start = await ready(session)
   const panelWidth = start.chat.width

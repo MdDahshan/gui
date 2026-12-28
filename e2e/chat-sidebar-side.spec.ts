@@ -44,6 +44,20 @@ test('chat sidebar switches sides, resizes from its inner edge, and saves the ch
   expect(layout.chat.x + layout.chat.width).toBe(layout.width)
   expect((await session.chatSnapshot()).meta.trafficLights).toBe(false)
   await session.shot('sidebar-right', true)
+  // The window's bar runs under the sidebar and drags the window. macOS takes the last area
+  // drawn over a point, so it must be one that doesn't drag, or the chat's buttons would.
+  const lastArea = () =>
+    session.chrome.evaluate(() => {
+      const at = { x: innerWidth - 24, y: 20 }
+      const areas = [...document.querySelectorAll('*')].flatMap((element) => {
+        const box = element.getBoundingClientRect()
+        const over = box.left <= at.x && at.x < box.right && box.top <= at.y && at.y < box.bottom
+        const area = getComputedStyle(element).getPropertyValue('-webkit-app-region')
+        return over && /drag/.test(area) ? [area] : []
+      })
+      return areas.at(-1)
+    })
+  expect(await lastArea()).toBe('no-drag')
 
   const before = (await session.state()).sidebarWidth
   await session.chrome.evaluate((width) => {
@@ -69,6 +83,12 @@ test('chat sidebar switches sides, resizes from its inner edge, and saves the ch
   console.log('[resize] 20 live width updates: 0 sidebar state patches during drag, 1 on release')
   layout = await bounds()
   expect(layout.chat.x + layout.chat.width).toBe(layout.width)
+  // Its edge takes the arrow keys too, 16 px a press.
+  const edge = session.chat.getByRole('separator')
+  await edge.press('ArrowRight')
+  await expect.poll(async () => (await bounds()).chat.width).toBe(before + 24)
+  await edge.press('ArrowLeft')
+  await expect.poll(async () => (await bounds()).chat.width).toBe(before + 40)
 
   await session.chrome.evaluate(() => window.gui.openSettings('general'))
   await expect

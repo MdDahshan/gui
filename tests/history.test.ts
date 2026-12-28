@@ -1,7 +1,19 @@
 import { afterEach, expect, mock, spyOn, test } from 'bun:test'
-import { mkdir, mkdtemp, readdir, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises'
+import { execFile } from 'node:child_process'
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  realpath,
+  rm,
+  stat,
+  utimes,
+  writeFile,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { promisify } from 'node:util'
 import type { SavedChat } from '../src/main/history'
 import { serializeHistory } from '../src/main/history-format'
 import { readHistory, readLastMessage } from '../src/main/history-reader'
@@ -26,7 +38,7 @@ const {
   claimHistoryFile,
   claimedHistoryFiles,
   historyFile,
-  lastMessage,
+  lastMessageAt,
   listArchived,
   loadArchived,
   loadHistory,
@@ -49,6 +61,9 @@ async function project() {
   await mkdir(root)
   return { root, file: await historyFile(root) }
 }
+
+/** As the start screen asks for it */
+const lastMessage = async (root: string) => lastMessageAt(await realpath(root))
 
 function chat(
   prompt = 'Make the header sticky',
@@ -365,6 +380,13 @@ test('overlapping archive writes keep the final acknowledged snapshot in both fi
   expect((await listArchived(root))[0]?.prompt).toBe('New prompt')
   expect((await loadArchived(root, newer.id))?.turns[0].prompt).toBe('New prompt')
 })
+
+test('a chat archived twice in quick succession keeps the newer copy, whatever the disk answers first', async () => {
+  const { stdout, stderr } = await promisify(execFile)(process.execPath, [
+    join(import.meta.dirname, 'fast', 'archive-order.ts'),
+  ])
+  expect([stdout.trim(), stderr]).toEqual(['Archive order passed.', ''])
+}, 20_000)
 
 test('a message with files is listed by their names, however long their paths', () => {
   const files = ['a', 'b', 'c', 'd'].map((name) => `/${`${name}/`.repeat(700)}${name}.pdf`)

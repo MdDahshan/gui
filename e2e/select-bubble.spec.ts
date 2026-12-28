@@ -194,6 +194,8 @@ test('the floating chat is a bubble while picking and comes back as it was', asy
 test('the bubble ends picking, docked stays put', async ({ launch }) => {
   const session = await launch({ fixture: 'vite', prefs: BOTTOM_LEFT_PREFS })
   await session.waitForPreview()
+  // The message box alone changes height once the agent's checked.
+  await session.expandChat()
   const panel = await chatWhere(session, 'the floating panel', (chat) => !isBubble(chat))
 
   // Clicking the bubble stops picking and brings the chat back as it was.
@@ -219,6 +221,12 @@ test('the bubble ends picking, docked stays put', async ({ launch }) => {
   await expect(showChat(session.chat)).toHaveCount(0)
   await pressEscape(session)
   expect((await session.app.evaluate(views))?.chat).toEqual(docked.chat)
+
+  // Hidden, a pick brings it back to write about what was picked.
+  await session.chrome.evaluate(() => window.gui.toggleChat())
+  await waitFor(async () => !(await session.app.evaluate(views))?.chatVisible, 'a hidden chat')
+  await session.pickElement(SELECTOR)
+  await chatWhere(session, 'the sidebar back', (chat) => chat.width === 380 && chat.x === 0)
 })
 
 /** Runs in main: whether the chat view has the keyboard. */

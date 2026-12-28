@@ -243,12 +243,36 @@ test('projects open as tabs, each with its own preview, chat and dev server', as
     { id: first.activeTab, title: name, kind: 'project', status: 'idle' },
   ])
   await expect(tabStrip(session)).toHaveCount(0)
+  // A screen reader hears which project the window has.
+  await expect(session.chrome.getByRole('heading', { level: 1 })).toHaveText(name)
   expect(await session.app.evaluate(windowInfo)).toMatchObject({
     title: name,
     lights: { x: 16, y: 15 },
   })
   // A lone tab has nowhere to move from.
   expect(await canMoveTab(session)).toBe(false)
+  // Full screen hides the traffic lights, and the toolbar takes back the room it keeps for them.
+  const start = () =>
+    session.chrome.evaluate(() =>
+      Math.min(
+        ...[...document.querySelectorAll('button')]
+          .map((button) => button.getBoundingClientRect())
+          .filter((box) => box.width > 0 && box.top < 40)
+          .map((box) => box.left),
+      ),
+    )
+  const fullScreen = (on: boolean) =>
+    session.app.evaluate(({ BrowserWindow }, value) => {
+      for (const win of BrowserWindow.getAllWindows()) {
+        win.isFullScreen = () => value
+        win.emit(value ? 'enter-full-screen' : 'leave-full-screen')
+      }
+    }, on)
+  expect(await start()).toBeGreaterThan(60)
+  await fullScreen(true)
+  await expect.poll(start).toBeLessThan(40)
+  await fullScreen(false)
+  await expect.poll(start).toBeGreaterThan(60)
 
   // File → New Tab: a start-screen tab, shown, and the tab row with the traffic lights in it.
   await clickMenu(session, 'New Tab')
@@ -273,6 +297,13 @@ test('projects open as tabs, each with its own preview, chat and dev server', as
   await expect(tabStrip(session).locator('button[aria-hidden="true"]')).toHaveCount(2)
   const secondChat = await newChatPage(session, [session.chat])
   await session.shot('new-tab')
+  // The start screen's column stands in the middle of the window.
+  const column = await session.chrome.evaluate(() => {
+    const box = document.querySelector('.max-w-lg')?.getBoundingClientRect()
+    return box && { left: box.left, right: innerWidth - box.right }
+  })
+  expect(column?.left).toBeGreaterThan(0)
+  expect(Math.abs((column?.left ?? 0) - (column?.right ?? 0))).toBeLessThanOrEqual(1)
 
   // A project opened from Finder goes into that start tab, which takes its name.
   const secondRoot = secondProject(session, copyFixture('vite'))
@@ -468,8 +499,10 @@ for (const colorScheme of ['light', 'dark'] as const) {
     expect(left.tabs.map((tab) => tab.id)).not.toContain(second.activeTab)
     expect(left.tabs).toHaveLength(2)
 
-    // From the keyboard, Delete closes the focused tab.
+    // From the keyboard, Delete closes the focused tab. Backspace, pressed by habit, doesn't.
     await tabNamed(session, 'New tab').focus()
+    await session.chrome.keyboard.press('Backspace')
+    await expect(tabNamed(session, 'New tab')).toBeFocused()
     await session.chrome.keyboard.press('Delete')
     const closed = await waitFor(async () => {
       const state = await session.state()

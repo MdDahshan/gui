@@ -1,16 +1,14 @@
 import { expect, test } from 'bun:test'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { execFile } from '../src/main/process'
 import {
   checkTailscaleServe,
-  detectTailscaleHost,
   detectTailscaleInfo,
   parseTailscaleInfo,
   parseTailscaleServeStatus,
-  parseTailscaleStatus,
   startTailscaleServe,
   stopTailscaleServe,
   validateTailscaleHost,
@@ -76,36 +74,36 @@ test('validateTailscaleUserLogin normalizes valid logins and rejects invalid or 
   }
 })
 
-test('parseTailscaleStatus reads Self.DNSName only while Tailscale is running', () => {
+test('parseTailscaleInfo reads Self.DNSName only while Tailscale is running', () => {
   expect(
-    parseTailscaleStatus(
+    parseTailscaleInfo(
       JSON.stringify({
         BackendState: 'Running',
         Self: { DNSName: 'bridger-mbp.tail9f8e.ts.net.' },
       }),
-    ),
+    ).host,
   ).toBe('bridger-mbp.tail9f8e.ts.net')
 
   expect(
-    parseTailscaleStatus(
+    parseTailscaleInfo(
       JSON.stringify({
         BackendState: 'NeedsLogin',
         Self: { DNSName: 'bridger-mbp.tail9f8e.ts.net.' },
       }),
-    ),
+    ).host,
   ).toBeNull()
 
   expect(
-    parseTailscaleStatus(
+    parseTailscaleInfo(
       JSON.stringify({
         BackendState: 'Stopped',
         Self: { DNSName: 'bridger-mbp.tail9f8e.ts.net.' },
       }),
-    ),
+    ).host,
   ).toBeNull()
 
-  expect(parseTailscaleStatus(JSON.stringify({ BackendState: 'Running', Self: {} }))).toBeNull()
-  expect(parseTailscaleStatus('not json')).toBeNull()
+  expect(parseTailscaleInfo(JSON.stringify({ BackendState: 'Running', Self: {} })).host).toBeNull()
+  expect(parseTailscaleInfo('not json').host).toBeNull()
 })
 
 test('parseTailscaleInfo extracts host, ips, and userLogin from Self and rejects tagged nodes', () => {
@@ -258,12 +256,11 @@ test('parseTailscaleServeStatus distinguishes manual, Gui-owned, and absent rout
   expect(parseTailscaleServeStatus('not json', 29_417)).toBeNull()
 })
 
-test('detectTailscaleHost and Serve helpers fail cleanly when the CLI is missing', async () => {
+test('detectTailscaleInfo and Serve helpers fail cleanly when the CLI is missing', async () => {
   const options = {
     commands: ['nonexistent-tailscale-binary-for-gui-test'],
     timeoutMs: 500,
   }
-  expect(await detectTailscaleHost(options)).toBeNull()
   expect(await detectTailscaleInfo(options)).toEqual({ host: null, ips: [], userLogin: null })
   expect(await checkTailscaleServe(29_417, options)).toBeNull()
   expect(await startTailscaleServe(29_417, SECRET, options)).toEqual({
@@ -293,6 +290,25 @@ function writeFakeCli(dir: string, name: string, scriptBody: string): string {
   )
   return shPath
 }
+
+// Its installer for Windows doesn't put it on the PATH.
+test.skipIf(!IS_WINDOWS)('on Windows, Tailscale is found where its installer puts it', async () => {
+  const ProgramFiles = mkdtempSync(join(tmpdir(), 'gui-tailscale-'))
+  try {
+    mkdirSync(join(ProgramFiles, 'Tailscale'))
+    // Any program does: this one fails on what it's asked, but it's there.
+    copyFileSync(
+      join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'whoami.exe'),
+      join(ProgramFiles, 'Tailscale', 'tailscale.exe'),
+    )
+    const env = { ...process.env, ProgramFiles }
+    const { ok, error } = await startTailscaleServe(29_417, SECRET, { env })
+    expect(ok).toBe(false)
+    expect(error).not.toBe('Tailscale CLI was not found.')
+  } finally {
+    rmSync(ProgramFiles, { recursive: true, force: true })
+  }
+})
 
 test('detectTailscaleInfo, startTailscaleServe, checkTailscaleServe, and stopTailscaleServe drive the CLI cleanly', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'gui-tailscale-test-'))

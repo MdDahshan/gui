@@ -43,20 +43,11 @@ import {
   type Section,
   searchSections,
   sections,
+  segmentsFit,
   shortName,
 } from './model-search'
 import { StopQuestion } from './stop-question'
 import { useChat, whenPanelShown } from './store'
-
-/**
- * Whether the effort levels fit side by side in a picker this wide without cutting any
- * label short; if not, they go one per row. A cautious estimate of the 12px medium text,
- * 7.5px a character, plus each segment's padding and gap, inside the section's padding.
- */
-function segmentsFit(labels: string[], width: number) {
-  const text = labels.reduce((sum, label) => sum + label.length * 7.5, 0)
-  return text + labels.length * 14 <= width - 20
-}
 
 /**
  * At most this many frames for the panel to settle before ⇧⌘M opens the picker: the view to
@@ -678,7 +669,7 @@ function ModelPicker({ id, instant, open, meta, placement, button, onClose }: Mo
         }}
         // The one shown takes the selected fill, as a segment does; no color.
         className={cn(
-          'flex h-7 w-7 shrink-0 items-center justify-center rounded-md transition-[color,background-color,opacity] outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-muted',
+          'flex h-7 w-7 shrink-0 items-center justify-center rounded-md transition-[color,background-color,opacity] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-muted',
           PRESS,
           on ? 'bg-selected text-fg' : 'text-muted hover:bg-hover hover:text-fg',
         )}

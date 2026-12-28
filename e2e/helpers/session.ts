@@ -11,13 +11,16 @@ import {
   type SetupConsent,
   type WindowState,
 } from '../../src/shared/types'
-import { agentHomes } from './agent-homes'
+import { agentHomes, agentPath } from './agent-homes'
 import { electronExecutable, REPO_ROOT, sleep, waitFor } from './env'
 import type { FixtureCopy, FixtureName } from './fixtures'
 
 const TRUSTED_FILE = 'trusted-projects.json'
 const RECENT_FILE = 'recent-projects.json'
 const PREFS_FILE = 'prefs.json'
+
+/** Canvases need WebGL 2. GitHub's machines have no graphics card, so it's drawn in software. */
+const SOFTWARE_GRAPHICS = process.platform === 'linux' ? ['--enable-unsafe-swiftshader'] : []
 /** The chat floating over the preview, as most specs expect, rather than the sidebar. */
 const FLOATING_PREFS = { chatSidebar: false, chatCorner: { x: 'right', y: 'bottom' } }
 
@@ -338,6 +341,20 @@ export class GuiSession {
     return state
   }
 
+  /** Makes Gui the active app, for a test about where the keyboard goes (`takesFocus`). */
+  async bringToFront() {
+    await this.app.evaluate(({ app, BrowserWindow }) => {
+      // The tests' Gui isn't let come to the front (src/main/window-presentation.ts).
+      if (process.platform === 'darwin') app.setActivationPolicy('regular')
+      app.focus({ steal: true })
+      BrowserWindow.getAllWindows()[0]?.focus()
+    })
+    await waitFor(
+      () => this.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.isFocused()),
+      'the window to be focused',
+    )
+  }
+
   /**
    * Grows the floating chat from its message box to the full panel (its Show conversation)
    * and waits for it to settle there. The panel starts as the box alone until there's a
@@ -610,7 +627,14 @@ export async function closeApp(app: ElectronApplication): Promise<void> {
   }
   await Promise.race([app.close().catch(() => undefined), sleep(20_000)])
   if (child.exitCode === null && child.signalCode === null) {
-    child.kill('SIGKILL')
+    console.log('[e2e] Gui had not quit after 20 s, and was ended')
+    // With all it started in its group: one left with its output open holds up the whole run's end.
+    try {
+      if (process.platform === 'win32' || !child.pid) child.kill('SIGKILL')
+      else process.kill(-child.pid, 'SIGKILL')
+    } catch {
+      child.kill('SIGKILL')
+    }
     await sleep(500)
   }
 }
@@ -668,12 +692,18 @@ export async function launchGui(
   const reducedMotion = options.reducedMotion ?? 'no-preference'
   const app = await electron.launch({
     executablePath: electronExecutable(),
-    args: [REPO_ROOT, `--user-data-dir=${copy.userData}`, ...(options.args ?? [])],
+    args: [
+      REPO_ROOT,
+      `--user-data-dir=${copy.userData}`,
+      ...SOFTWARE_GRAPHICS,
+      ...(options.args ?? []),
+    ],
     env: launchEnv({
       // amp-acp records every session it starts, a health check's included. Keep those in
       // the test's profile rather than the developer's ~/.local/state.
       AMP_ACP_STATE_DIR: join(copy.userData, 'amp-acp'),
       ...agentHomes(copy.base),
+      PATH: agentPath(copy.base),
       GUI_AGENT_STAND_INS: standInsFile(copy),
       ...options.env,
       GUI_OPEN: options.open === 'recent' ? '' : copy.root,

@@ -160,6 +160,10 @@ test('each click picks and picking goes on; a picked element clicked again drops
   const overlay = await session.pickPage()
 
   // Click after click: each joins the selection, numbered in the overlay, still picking.
+  // A card's stretched link covers it with a ::before: what's picked is still the element.
+  await (await session.previewPage()).addStyleTag({
+    content: "h1 { position: relative } h1::before { content: ''; position: absolute; inset: 0 }",
+  })
   const heading = await session.pickElement('h1')
   expect(heading.tag).toBe('h1')
   expect(await selecting(session)).toBe(true)
@@ -913,8 +917,9 @@ for (const { scale, zoom } of [
     await overlay.evaluate(() => window.gui.pickHover(null))
     await expect(overlay.locator('[data-outline="hover"]')).toHaveCount(0)
     const done = await overlay.screenshot({ clip, omitBackground: true })
-    // Rounding in the renderer may move a few edge pixels by a level or two; a shift moves many.
-    expect(await largestDifference(session, drawing, done)).toBeLessThanOrEqual(3)
+    // Rounding in the renderer moves edge pixels a little (by 9 of 255 at most, drawn without
+    // a graphics card); a shift of even half a pixel moves them by far more.
+    expect(await largestDifference(session, drawing, done)).toBeLessThanOrEqual(16)
   })
 
 test('drawing from the keyboard: Return presses the button it is on, and finishes elsewhere', async ({
