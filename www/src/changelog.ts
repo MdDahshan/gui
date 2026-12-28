@@ -27,7 +27,7 @@ export const releases: Release[] = [
       'Reload and links work on a page with unsaved work, and on one stuck in an endless loop. What you typed there is lost, also when your app reloads itself.',
       'Codex clicks, types and scrolls in your app without a question (Ask) or safety check (Auto) each time. What looks like it deletes, pays, sends or publishes is still checked, but Gui goes by names and icons and can miss one. Agents also scroll and point quicker, and exporting canvas frames no longer freezes Gui.',
       'On Windows, a project inside WSL no longer installs packages in C:\\Windows and fails. Gui shows the command to run in WSL; then you connect Gui to your app.',
-      'Crash reports leave out your user name in more kinds of folders, such as those inside WSL and other home folders on Linux. Checking for updates no longer sends a random ID, which the update library added. We never used it, but our Privacy page wrongly said there was none.',
+      'Crash reports leave out your user name in more kinds of folders, such as those inside WSL and other home folders on Linux. Checking for updates no longer sends a random ID, which the update library added and Gui never used. As the Privacy page says, an update check has no ID.',
     ],
   },
   {
