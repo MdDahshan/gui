@@ -11,6 +11,26 @@ export interface Release {
 
 export const releases: Release[] = [
   {
+    version: '0.1.0-alpha.57',
+    date: '2026-12-28',
+    changes: [
+      'On Linux, Gui no longer starts without showing its window, as it could on newer desktops (Wayland), and a stuck desktop or notification service no longer holds it up. Signing in to an agent can open your default terminal, or Ghostty, thanks to Rudrashis Mandal. The .deb brings two libraries it needs without a full desktop. It doesn’t update itself: download the new one from usegui.com/download.',
+      'In a chat you start in Ask, Claude now also asks before each command while it plans. Before, some ran unasked. In Auto, once you allow its plan, Claude’s own safety check looks at what it does, if your account has it. Before, Gui approved everything. Where that check can’t run, as behind some company gateways, the chat asks before each command and says why.',
+      'An app at an address like https://myapp.test (Laravel Herd, Valet, DDEV, your own hosts file) opens as your own app, with Design mode and your agent. Gui asks once in each project whether it’s yours. The address has to lead to your own computer.',
+      'Django, Flask, FastAPI, Streamlit, Gradio, Laravel, Hugo and ASP.NET projects get a Start button where Gui is sure of the command, as do Rails and Jekyll on Mac and Linux. Gui also finds a web app in a folder like frontend, and on Mac and Linux, one already running in a terminal. Projects without JavaScript no longer need Node.js.',
+      'More apps show up, and sooner. Create React App, Angular, Storybook, Docusaurus and Gatsby take another port when theirs is in use. A Next.js app with a path like /shop opens there. If an API, Prisma Studio or Supabase answers first, your app shows once it’s up. Laravel, Hugo, Jekyll, Nuxt and (not on Windows) docker compose apps show as soon as they’re up.',
+      'An app stopped by a mistake starts again when you save the fix (on Linux, only for files right in the app’s folder). On a Mac, apps no longer stay on “starting” when macOS is slow to answer Gui.',
+      'Click an element in Svelte, SvelteKit, Preact or Astro 5 to 7, and your agent gets its file and line; in Vue and Nuxt, the file, and the line when it’s certain. In React, the line stays right after edits. Text in Next.js server components can be edited in place.',
+      'When an agent in your terminal waits for you in Gui, select something, write a message and click Send to terminal. Thanks to Bleach4Ever.',
+      'On Windows, Gui finds Claude Code and Codex installed with npm, pnpm, Yarn or Volta. Sign-ins set for the whole computer count, such as Bedrock, Vertex or a Claude token. Sign in to an agent or install one in a terminal, and Gui notices and sends the message that failed. On Mac and Linux, a shell profile that asks a question no longer hides your tools.',
+      'With Claude Code and Codex, a message stays Working until the helpers it started are done, so Stop and Undo reach them. When Claude goes on by itself after a background command, the chat shows it and its questions, and you can stop it and mostly undo it.',
+      'Reload and links work on a page with unsaved work, and on one stuck in an endless loop. What you typed there is lost, also when your app reloads itself.',
+      'Codex clicks, types and scrolls in your app without a question (Ask) or safety check (Auto) each time. What looks like it deletes, pays, sends or publishes is still checked, but Gui goes by names and icons and can miss one. Agents also scroll and point quicker, and exporting canvas frames no longer freezes Gui.',
+      'On Windows, a project inside WSL no longer installs packages in C:\\Windows and fails. Gui shows the command to run in WSL; then you connect Gui to your app.',
+      'Crash reports leave out your user name in more kinds of folders, such as those inside WSL and other home folders on Linux. Checking for updates no longer sends a random ID, which the update library added. We never used it, but our Privacy page wrongly said there was none.',
+    ],
+  },
+  {
     version: '0.1.0-alpha.56',
     date: '2026-12-26',
     changes: [
