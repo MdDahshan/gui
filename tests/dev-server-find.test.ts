@@ -14,6 +14,7 @@ import { join } from 'node:path'
 import * as appAddress from '../src/main/app-address'
 import * as containers from '../src/main/containers'
 import * as ports from '../src/main/ports'
+import { ELECTRON_EXPORTS } from './electron-stand-in'
 
 /*
  * Finding the app while its server starts, one look at a time: what listens, what is printed
@@ -65,6 +66,8 @@ const probe = (url: string, host: string, path = '/', late?: () => void, timeout
       },
     })
   })
+// The whole of it: another file's own stand-in may leave out what a start asks the app.
+mock.module('electron', () => ELECTRON_EXPORTS)
 mock.module('../src/main/app-address', () => ({
   ...realAddress,
   onlyWords: (url: string, host: string, path = '/') => {
