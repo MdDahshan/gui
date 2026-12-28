@@ -41,7 +41,9 @@ beforeEach(() => {
   userData = join(dir, 'data')
   mkdirSync(userData)
   // Off Windows that name is a plain (odd) one: the project is a folder called so, right here.
-  process.chdir(dir)
+  // Not on Windows: the PowerShell a start gets ready (`keepReader`) stays in the folder it's
+  // started from, which then can't be deleted.
+  if (process.platform !== 'win32') process.chdir(dir)
   spawned.length = 0
 })
 afterEach(() => {
