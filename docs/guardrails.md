@@ -4,7 +4,7 @@ Checks for mistakes Gui has already shipped once. A fix brings the check that go
 
 1. **A type.** `execFile` won't compile without a `timeout` (`src/main/process.ts`), page and view points are different types (`src/shared/coords.ts`).
 2. **A rule.** Biome's first (`biome.json`), then `scripts/check-architecture.ts` for who may import what, then `scripts/guardrails.ts`.
-3. **A unit test** in `tests/`. Code that needs Electron or the page runs too: with a stand-in (`tests/electron-stand-in.ts`), or after the part that decides moves to a file of its own, as `src/main/openings.ts` did.
+3. **A unit test** in `tests/`. Code that needs Electron or the page runs too: with a stand-in (`tests/electron-stand-in.ts`), or after the part that decides moves to a file of its own, as `src/main/openings.ts` did. The files in `tests/` share one process, in an order that differs per computer. One that would leave something behind for the others, like Gui's code loaded as if on Windows, goes in `tests/fast` and gets a process of its own.
 4. **A window test** in `e2e/`, for what only the real app shows. Add a line to a test that is already there before adding a file: each launch costs seconds.
 
 ## Adding a rule
@@ -26,7 +26,7 @@ One without a reason fails, and so does one nothing needs any more.
 | | |
 | --- | --- |
 | `bun run check` | Types, Biome, architecture, guardrails, unit tests, the accounts worker |
-| A pull request | The same on macOS, Linux and Windows, the window tests, the site, a release dry run, and the Windows installer if its files changed |
+| A pull request | The same on macOS, Linux (x64 and ARM) and Windows, the window tests, the site, a release dry run, and the Windows installer if its files changed |
 | Every night | All of that on `main`, and `scripts/check-security.ts`: known holes in what Gui ships |
 
 Pushes to `main` carry `[skip ci]`, so the nightly run is what checks them.

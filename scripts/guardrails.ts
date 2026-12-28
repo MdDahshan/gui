@@ -117,6 +117,14 @@ function usedNames({ nodes, around }: Source): Map<string, number[]> {
   return names
 }
 
+/** `mock.module('…/shared/platform', …)`, or a `process.platform` of its own */
+function replacesPlatform(node: Node): boolean {
+  if (node.type === 'AssignmentExpression') return node.left.property?.name === 'platform'
+  const [first, second] = node.arguments ?? []
+  if (calledName(node) === 'module') return /\/shared\/platform$/.test(first?.value)
+  return calledName(node) === 'defineProperty' && second?.value === 'platform'
+}
+
 const MAIN = /^src\/main\//
 const RENDERER = /^src\/renderer\//
 /** Main, but not the code that runs in a worker or a process of its own, which may take its time */
@@ -431,6 +439,43 @@ export const rules: Rule[] = [
     },
   },
   {
+    name: 'platform-in-its-own-process',
+    instead:
+      'Test files share one process, and what this loads stays: the files after it get constants worked out for the pretended system. Put the cases in tests/fast and run them in a process of their own, as tests/wsl-start.test.ts does.',
+    fixed: ['14218ee6'],
+    // Those in the folders under it run in a process of their own.
+    files: /^tests\/[^/]+$/,
+    bad: [
+      `mock.module('../src/shared/platform', windows)\nconst os = await import('../src/main/os')`,
+      `Object.defineProperty(process, 'platform', { value: 'win32' })\nrequire('../src/main/os')`,
+      `const pretend = () => mock.module('../src/shared/platform', windows)\npretend()\nawait import('../src/main/os')`,
+      `beforeEach(() => mock.module('../src/shared/platform', windows))\ntest('a', async () => { await import('../src/main/os') })`,
+    ],
+    good: [
+      `const os = await import('../src/main/os')\nbeforeEach(() => mock.module('../src/shared/platform', windows))`,
+      `const pretend = () => mock.module('../src/shared/platform', windows)\nconst os = await import('../src/main/os')\nbeforeEach(() => pretend())`,
+      `mock.module('node-pty', pty)\nconst os = await import('../src/main/os')`,
+    ],
+    find(source) {
+      const replaced = source.nodes.filter(replacesPlatform)
+      // `pretend()`, for a function that does it
+      const pretends = replaced.flatMap((node) =>
+        source.around(node).flatMap((outer) => outer.id?.name ?? []),
+      )
+      // In no function: done as the file loads, in this order. The rest is for the tests to do.
+      const first = (node: Node) => !source.around(node).some(isFunction)
+      const early = [
+        ...replaced,
+        ...source.nodes.filter((node) => pretends.includes(calledName(node))),
+      ].filter(first)
+      return source.nodes.filter((node) => {
+        const loads = node.callee?.type === 'Import' || calledName(node) === 'require'
+        if (!loads || !/^.\.\.?\//.test(source.code(node.arguments[0]))) return false
+        return first(node) ? early.some(({ start }) => start < node.start) : replaced.length > 0
+      })
+    },
+  },
+  {
     name: 'curly-quotes',
     instead: 'Gui’s own words use ’ and not a straight apostrophe.',
     fixed: ['d638278a', '295aaecd'],
@@ -542,11 +587,12 @@ if (import.meta.main) {
   for (const { path, text } of [...files, ...['scripts', 'accounts/src', 'www/src'].flatMap(read)])
     for (const name of usedNames(readSource(path, text, () => false)).keys())
       usedIn.set(name, (usedIn.get(name) ?? new Set()).add(path))
-  const findings = files.flatMap(({ path, text }) =>
+  const checked = [...files, ...read('tests')]
+  const findings = checked.flatMap(({ path, text }) =>
     check(path, text, rules, (name) => [...(usedIn.get(name) ?? [])].some((user) => user !== path)),
   )
   for (const { path, line, rule, message } of findings)
     console.error(`${path}:${line} ${rule}: ${message}`)
   if (findings.length) process.exitCode = 1
-  else console.log(`${rules.length} guardrails hold across ${files.length} files.`)
+  else console.log(`${rules.length} guardrails hold across ${checked.length} files.`)
 }

@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import { check, rules } from '../scripts/guardrails'
 
 /** A path each rule looks at */
-const PLACES = ['src/main/a.ts', 'src/renderer/src/a.tsx', 'src/shared/a.ts']
+const PLACES = ['src/main/a.ts', 'src/renderer/src/a.tsx', 'src/shared/a.ts', 'tests/a.test.ts']
 const placeOf = (files: RegExp) => PLACES.find((path) => files.test(path)) ?? ''
 
 for (const rule of rules) {
