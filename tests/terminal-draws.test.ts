@@ -153,8 +153,8 @@ const real = Object.fromEntries(
 )
 const realNow = [performance.now, Date.now] as const
 
-const wasm = join(import.meta.dirname, '../node_modules/ghostty-web/dist/ghostty-vt.wasm')
-mock.module('ghostty-web/ghostty-vt.wasm?url', () => ({ default: pathToFileURL(wasm).href }))
+const wasm = join(import.meta.dirname, '../src/renderer/src/app/ghostty-vt.wasm')
+mock.module(`${wasm}?url`, () => ({ default: pathToFileURL(wasm).href }))
 
 function restore() {
   for (const [name, own] of Object.entries(real)) {
@@ -172,7 +172,7 @@ restore()
 interface Parts {
   canvas: FakeElement
   renderer: { render: (...args: unknown[]) => void }
-  wasmTerm: object
+  wasmTerm: { resize: (cols: number, rows: number) => void }
   viewportY: number
   scrollbarOpacity: number
   selectionManager: { selectionStart: object; selectionEnd: object }
@@ -544,6 +544,31 @@ for (const state of ['awake', 'at rest']) {
     expect(await drawsIn(2000)).toBe(0)
   })
 }
+
+test('a terminal that can’t take a new size asks to be made again, once', async () => {
+  terminal.dispose()
+  const onBroken = mock(() => {})
+  const options = { interactive: true, onResize() {}, onBroken }
+  terminal = mountTerminal(page as unknown as HTMLElement, options)
+  parts = terminal.term as unknown as Parts
+  let asked = 0
+  parts.wasmTerm.resize = () => {
+    asked++
+    throw new WebAssembly.RuntimeError('unreachable')
+  }
+  // Dragged: the element's size changes many times before the view has made another.
+  for (let width = 632; width > 400; width -= 8) {
+    page.clientWidth = width
+    resized()
+    await pass(FRAME)
+    // Main sends more meanwhile: the next terminal draws it.
+    terminal.write('x')
+  }
+  await pass(1000)
+  expect(asked).toBe(1)
+  expect(onBroken).toHaveBeenCalledTimes(1)
+  expect(await drawsIn(5000)).toBe(0)
+})
 
 const ON = '\x1b[?2004h'
 const START = '\x1b[200~'
