@@ -68,7 +68,7 @@ import {
   type GuidePointerPhase,
 } from '../shared/ipc'
 import { FRAME_LABEL_HEIGHT, placeFrame, RULER_SIZE } from '../shared/layout'
-import { REVEAL_IN_FILES, THIS_COMPUTER, YOUR_COMPUTER } from '../shared/platform'
+import { IS_MAC, REVEAL_IN_FILES, THIS_COMPUTER, YOUR_COMPUTER } from '../shared/platform'
 import { PreviewText } from '../shared/preview-text'
 import type { PreviewPan, PreviewWheel } from '../shared/preview-view'
 import { SHORTCUTS } from '../shared/shortcuts'
@@ -1204,11 +1204,7 @@ export class ProjectTab implements ChatPanelOwner {
     this.previewClip.setBounds({ x: 0, y: 0, width: 0, height: 0 }, { animate: { duration: 0 } })
     this.previewClip.addChildView(this.preview)
 
-    this.chatView = new WebContentsView({
-      webPreferences: { preload: PRELOAD, sandbox: true, contextIsolation: true },
-    })
-    this.chatView.setBackgroundColor('#00000000')
-    this.chatView.setVisible(false)
+    this.chatView = this.createChatView()
 
     this.inspector = new Inspector(this.preview.webContents, () => this.emulation.scale)
     this.emulation = new ViewportEmulation(this.inspector)
@@ -1281,6 +1277,22 @@ export class ProjectTab implements ChatPanelOwner {
     void listBoards().then((recentBoards) => this.patch({ recentBoards }))
   }
 
+  private createChatView() {
+    const view = new WebContentsView({
+      webPreferences: {
+        preload: PRELOAD,
+        sandbox: true,
+        contextIsolation: true,
+        // In a new tab it loads out of sight, and with the keyboard there every shortcut was dead
+        // until a click. On a Mac they're the menu bar's, and it's as it always was.
+        focusOnNavigation: IS_MAC,
+      },
+    })
+    view.setBackgroundColor('#00000000')
+    view.setVisible(false)
+    return view
+  }
+
   /** Creates the preview WebContentsView with ONLY the preview preload (zero window.gui). */
   private createPreviewView(partition: string, loadBlank = true): WebContentsView {
     const view = new WebContentsView({
@@ -1290,6 +1302,8 @@ export class ProjectTab implements ChatPanelOwner {
         contextIsolation: true,
         nodeIntegration: false,
         partition,
+        // As in a browser; `keepKeyboard` gives it back to whichever of Gui's own views had it.
+        focusOnNavigation: true,
       },
     })
     view.setVisible(false)
@@ -8520,6 +8534,16 @@ export class ProjectTab implements ChatPanelOwner {
     if (this.keyboardBeforeLoad) this.keyboardBeforeLoad = this.keyboardOwner()
   }
 
+  /**
+   * Before the page goes out of sight (its app stopped or crashed, nothing answers there): on
+   * Windows and Linux nobody has the keyboard then, and no shortcut works. The window takes it.
+   */
+  private leaveKeyboard() {
+    // Focusing web contents also raises its window, which a background one mustn't.
+    if (IS_MAC || !this.host.win.isFocused()) return
+    if (this.preview.webContents.isFocused()) this.host.win.webContents.focus()
+  }
+
   /** Places the tab's views over the canvas; only the active tab's are in the window. */
   layout(fromCamera = false) {
     // A camera move (a pan or a zoom) only moves the preview: the drawer and the chat panel
@@ -8558,6 +8582,7 @@ export class ProjectTab implements ChatPanelOwner {
       this.morph.finish(false)
       if (this.appliedClipVisible !== false) {
         this.appliedClipVisible = false
+        this.leaveKeyboard()
         this.previewClip.setVisible(false)
         setPageShown(this.preview, false)
       }
