@@ -348,7 +348,7 @@ function CanvasMessage({ state, typing }: { state: WindowState; typing: boolean 
 
   // Ahead of all else, and in the page's place.
   const question = state.nameQuestion
-  if (question) return <NameCard key={question.id} question={question} project={project.name} />
+  if (question) return <NameCard key={question.id} question={question} project={project} />
 
   // With the app up, a phone has the canvas: its screen, or the card until there is one.
   if (preview.target !== 'web' && appUp(state)) {
@@ -824,8 +824,10 @@ function ConsentCard({
  * for a moment: a click meant for what was there before isn't an answer. Main sees to that; so does
  * the card, by when the click was made, as main may be too busy to hear of it before that's over.
  */
-function NameCard({ question, project }: { question: NameQuestion; project: string }) {
+function NameCard({ question, project }: { question: NameQuestion; project: ProjectInfo }) {
   const { id, name, url, no, seen } = question
+  // The address came with how the app starts, so another can be set there; not one that was typed.
+  const fromStart = no === 'skip' || (isAttachedProject(project) && project.custom.url === url)
   const onScreen = useRef(Number.POSITIVE_INFINITY)
   // biome-ignore lint/correctness/useExhaustiveDependencies: `seen` starts it over
   useEffect(() => {
@@ -860,7 +862,7 @@ function NameCard({ question, project }: { question: NameQuestion; project: stri
         <span>
           <span className={ADDRESS}>{url}</span> leads to {THIS_COMPUTER}. If it’s your app, you can
           use Design mode on it, and your agent can see and use it. Gui remembers your answer for{' '}
-          {project}.
+          {project.name}.
         </span>
       }
       actions={
@@ -873,6 +875,7 @@ function NameCard({ question, project }: { question: NameQuestion; project: stri
           </Button>
         </>
       }
+      start={fromStart ? project : undefined}
     />
   )
 }

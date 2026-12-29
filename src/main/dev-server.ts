@@ -9,8 +9,9 @@ import type { DevServerState, ExpoStart } from '../shared/types'
 import type { AppStartCause } from './analytics-queue'
 import {
   type AddressCandidate,
+  betterNamed,
   findInterval,
-  namedAddress,
+  namedPrint,
   onlyWords,
   ownPath,
   type PageKind,
@@ -62,6 +63,8 @@ const REPROBE_STARTING_MS = 350
 const MAX_PRINTED = 10
 /** After this long, accept any listener on the port even if we can't prove it's ours. */
 const OWNERSHIP_GRACE_MS = 20_000
+/** Laravel's Vite plugin prints the app's address 100 ms after Vite's own; more if it's busy. */
+const APP_URL_MS = 500
 /** How often a slower front end's address is tried: a connection, which starts no program. */
 const LATER_TRY_MS = 1000
 /** A line about a page beside the app, not the app's own. */
@@ -245,7 +248,12 @@ export class DevServer extends EventEmitter<DevServerEvents> {
   /** What the tab knows of names such as myapp.test; without it only this computer's own count. */
   names: AppNames | null = null
   /** The address with a name that this run printed as the app's, and since when */
-  private named: { url: string; since: number; said: 'nothing' | 'asked' | 'no' } | null = null
+  private named: {
+    url: string
+    kind: 'app' | 'dev'
+    since: number
+    said: 'nothing' | 'asked' | 'no'
+  } | null = null
   /** Cuts `findApp`'s wait short: there's something new to look at, or nothing left to find. */
   private wakeFind = () => {}
   /** Cuts the attached health-poll wait short on detach/dispose/new run. */
@@ -947,9 +955,15 @@ export class DevServer extends EventEmitter<DevServerEvents> {
         // messages name.
         if (!this.state.url) this.update({ url })
       }
-      if (this.names && !this.named && !BESIDE_THE_APP.test(line)) {
-        const url = namedAddress(line)
-        if (url) this.named = { url, since: now, said: 'nothing' }
+      if (this.names && !BESIDE_THE_APP.test(line)) {
+        const found = namedPrint(line)
+        if (!found) continue
+        // Vite's Local banner on the app's name is often :5173 (assets, not the site). APP_URL
+        // a moment later takes its place, until the user has been asked.
+        if (!this.named) this.named = { ...found, since: now, said: 'nothing' }
+        else if (this.named.said === 'nothing' && betterNamed(this.named, found)) {
+          this.named = { ...this.named, url: found.url, kind: found.kind }
+        }
       }
     }
   }
@@ -964,8 +978,11 @@ export class DevServer extends EventEmitter<DevServerEvents> {
     const { named, names } = this
     if (!named || !names || named.said === 'no') return false
     if (named.said === 'asked') return true
-    const early = !known || Date.now() - named.since < SETTLE_MS
-    if (early && !names.own(named.url)) return true
+    const waited = Date.now() - named.since
+    // The user's yes is to the name at any port, so also to that of Vite's own files: the app's
+    // address, which comes a moment after, goes first.
+    const sure = names.own(named.url) && (named.kind === 'app' || waited >= APP_URL_MS)
+    if (!sure && (!known || waited < SETTLE_MS)) return true
     named.said = 'asked'
     void names.ask(named.url).then((own) => {
       if (!this.looking(run) || this.named !== named) return

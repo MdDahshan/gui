@@ -2567,13 +2567,19 @@ export class ProjectTab implements ChatPanelOwner {
     this.stopPreview(board.frameAt(this.committedUrl) === id)
   }
 
-  /** Ends the preview's process, which a page has stopped from answering (see `stopping`). */
+  /**
+   * Ends the preview's process, which a page has stopped from answering (see `stopping`). The
+   * system is told to first: asked by Chromium, a page on Linux crashes itself, and is there for
+   * as long as the system then takes to save a dump of it, seconds with a big one.
+   */
   private stopPreview(hung: boolean, again?: () => void) {
     if (this.stopping) return
     // On Windows and Linux the page has had it since it was asked for (`keyboardBeforeLoad`).
     const keyboard = this.keyboardOwner() ?? this.keyboardBeforeLoad
     this.stopping = { hung, again, keyboard }
-    this.preview.webContents.forcefullyCrashRenderer()
+    const wc = this.preview.webContents
+    endOwnProcess(wc.getOSProcessId())
+    wc.forcefullyCrashRenderer()
   }
 
   /**
