@@ -37,6 +37,8 @@ export interface TabHost {
    * Linux the chrome behind it has to be kept drawing meanwhile.
    */
   setPageOverChrome(over: boolean): void
+  /** A sheet is open and has the keyboard, which nothing under it takes; fading out, it's free. */
+  readonly sheetHasKeyboard: boolean
   setFocusMode(on: boolean): void
   /** Shows Custom Size…'s sheet over the window (WindowState.viewportSheetOpen). */
   setViewportSheetOpen(open: boolean): void

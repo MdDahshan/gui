@@ -270,6 +270,10 @@ export class ProjectWindow implements TabHost {
     return this.covered
   }
 
+  get sheetHasKeyboard() {
+    return this.covered && this.sheetLeaving === null
+  }
+
   isActive(tab: ProjectTab) {
     return tab === this.active && !this.disposed
   }
