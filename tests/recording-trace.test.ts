@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { type Context, createContext, runInContext } from 'node:vm'
 import type { WebContents } from 'electron'
-import { RecordingTrace } from '../src/main/recording-trace'
+import { RecordingTrace, recordedAddress } from '../src/main/recording-trace'
 
 /** Just enough of a page for the tracer; `looks` counts how often it reads an element's tag. */
 const PAGE = `
@@ -96,6 +96,36 @@ async function traced(code: string) {
 
 const row = (i: number) => `ul > li:nth-of-type(${i}) "Row ${i - 1}"`
 
+describe('addresses in a recording', () => {
+  test.each([
+    ['https://shop.example/search?q=typed#results', 'https://shop.example/search'],
+    ['https://shop.example/#access_token=secret', 'https://shop.example/'],
+    ['https://anna:secret@shop.example:8443/a%20b/', 'https://shop.example:8443/a%20b/'],
+    ['http://shop.example', 'http://shop.example/'],
+    ['blob:https://shop.example/0b1c?secret', 'blob:'],
+    ['data:text/html,secret', 'data:'],
+    ['about:blank#secret', 'about:'],
+    ['not an address?secret', ''],
+  ])('%s is kept as %s', (url, kept) => {
+    expect(recordedAddress(url)).toBe(kept)
+  })
+
+  test('a picture a style changes to keeps nothing after its path', async () => {
+    const { log } = await traced(`
+      const photo = new Element('div')
+      photo.id = 'photo'
+      const image = 'url("/a.png?key=secret#secret"), url(https://b.example/c.png?key=secret) 50%'
+      const style = ['background-image']
+      style.getPropertyValue = () => image
+      photo.style = style
+      document.createElement = () => ({ style: [], setAttribute() {} })
+      mutated([{ type: 'attributes', attributeName: 'style', target: photo, oldValue: '' }])
+    `)
+    expect(JSON.stringify(log)).not.toContain('secret')
+    expect(JSON.stringify(log)).toContain('/a.png')
+  })
+})
+
 describe('recording a page with a long list', () => {
   test('rows added at once are named without looking through the list for each', async () => {
     const { looks, log } = await traced(
@@ -179,6 +209,50 @@ describe('once a recording is over', () => {
       await end(trace)
       expect(left(page)).toEqual({ listeners: 0, frames: 0 })
     })
+
+  test('never logs typed text from textareas, contenteditable elements or textboxes', async () => {
+    const page = openPage()
+    runInContext(
+      `
+        Element.prototype.closest = function (selector) {
+          let node = this
+          while (node) {
+            if (node.matches?.(selector)) return node
+            node = node.parentElement
+          }
+          return null
+        }
+        Element.prototype.matches = function () { return Boolean(this.isField) }
+        Element.prototype.querySelector = function (selector) {
+          for (const child of this.children) {
+            if (child.matches?.(selector) || child.querySelector?.(selector)) return child
+          }
+          return null
+        }
+      `,
+      page,
+    )
+    const trace = await startTrace(page)
+    const start = performance.timeOrigin + performance.now()
+    runInContext(
+      `
+        const editor = new Element('div', 'top-secret-draft')
+        editor.isField = true
+        const nested = new Element('span', 'secret-child')
+        editor.add(nested)
+        const form = new Element('form', 'top-secret-draft')
+        form.add(editor)
+        fire('click', { target: editor })
+        fire('click', { target: nested })
+        fire('click', { target: form })
+      `,
+      page,
+    )
+    const entries = await trace.finish(start, 60_000)
+    const targets = entries.map((entry) => ('target' in entry ? entry.target : ''))
+    expect(targets).toEqual(['form > div', 'form > div > span', 'form'])
+    expect(JSON.stringify(entries)).not.toContain('secret')
+  })
 
   test('the next one on the same page logs as the first did, alone', async () => {
     const page = openPage()

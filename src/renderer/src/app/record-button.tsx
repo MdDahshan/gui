@@ -14,6 +14,7 @@ import { InlineError } from '../lib/field'
 import { CircleDot, Mic, Square, X } from '../lib/icons'
 import { menuPoint } from '../lib/menu-point'
 import { Button, filledTo, HIT_AREA, IconButton, TIGHT_HIT_AREA } from '../lib/ui'
+import { CoveredPicture } from './covered-picture'
 import { PointerOverlay } from './recording-pointer'
 import { captureVoice, type Voice } from './recording-voice'
 import { Unfold } from './tool-toggle'
@@ -22,6 +23,8 @@ import { Unfold } from './tool-toggle'
 const FRAME_SIZE = 1568
 /** The clip itself, as played back. */
 const VIDEO_SIZE = 1920
+/** How long a website that's still loading gets before its recording gives up. */
+const WEBSITE_LOAD_MS = 10_000
 /** Whether the last recording was started with your voice: ⌥⌘R starts that kind again. */
 const NARRATE_KEY = 'gui:narrate-recordings'
 
@@ -155,6 +158,8 @@ export function RecordButton({
         return
       }
       id = armed.id
+      const recordingId = id
+      const onWebsite = armed.website
       if (armed.notice) setVoiceNotice(armed.notice)
       stream = await navigator.mediaDevices.getDisplayMedia({
         video: { frameRate: { max: 30 }, width: { max: 1920 }, height: { max: 1920 } },
@@ -177,14 +182,29 @@ export function RecordButton({
       video.muted = true
       video.srcObject = stream
       await video.play()
+      const canvas = document.createElement('canvas')
+      // The page's frames with the pointer drawn on top: the clip records this canvas.
+      const fit = Math.min(1, VIDEO_SIZE / Math.max(video.videoWidth, video.videoHeight, 1))
+      canvas.width = Math.max(2, Math.round((video.videoWidth * fit) / 2) * 2)
+      canvas.height = Math.max(2, Math.round((video.videoHeight * fit) / 2) * 2)
+      // A website's clip begins with the first picture that has its fields covered.
+      const website = onWebsite
+        ? new CoveredPicture(video, canvas, () => gui.recordingCovered(recordingId))
+        : null
+      const ready = !website || (await website.first(WEBSITE_LOAD_MS))
       const current = await gui.getState()
       if (
         current.activeTab !== state.activeTab ||
         current.project?.root !== state.project?.root ||
         current.preview.target !== 'web' ||
-        !current.preview.selectable
+        (onWebsite
+          ? current.preview.website === null
+          : !current.preview.visible ||
+            !current.preview.selectable ||
+            current.preview.website !== null)
       )
         throw new Error('Preview changed while recording was starting.')
+      if (!ready) throw new Error('The website was still loading. Record again once it’s there.')
       const mimeType = (
         narrated
           ? ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm']
@@ -192,11 +212,6 @@ export function RecordButton({
       ).find((type) => MediaRecorder.isTypeSupported(type))
       if (!mimeType) throw new Error('Video recording is unavailable.')
 
-      // The page's frames with the pointer drawn on top: the clip records this canvas.
-      const fit = Math.min(1, VIDEO_SIZE / Math.max(video.videoWidth, video.videoHeight, 1))
-      const canvas = document.createElement('canvas')
-      canvas.width = Math.max(2, Math.round((video.videoWidth * fit) / 2) * 2)
-      canvas.height = Math.max(2, Math.round((video.videoHeight * fit) / 2) * 2)
       const context = canvas.getContext('2d')
       const shrink = Math.min(1, FRAME_SIZE / Math.max(canvas.width, canvas.height))
       const still = document.createElement('canvas')
@@ -207,7 +222,6 @@ export function RecordButton({
       // Canvas pixels per CSS pixel of the page: the capture is in device pixels.
       const unit = (canvas.width / Math.max(1, video.videoWidth)) * window.devicePixelRatio
       const pointer = new PointerOverlay()
-      const recordingId = id
       offs.push(
         gui.onRecordingCursor((cursor) => {
           if (cursor.id === recordingId) pointer.set(cursor)
@@ -309,7 +323,7 @@ export function RecordButton({
         const moved = pointer.takeChanged()
         if (!fresh && !moved) return
         fresh = false
-        context.drawImage(video, 0, 0, canvas.width, canvas.height)
+        context.drawImage(website?.canvas ?? video, 0, 0, canvas.width, canvas.height)
         pointer.draw(context, canvas.width, canvas.height, unit)
         const at = Math.round((performance.now() - started) * 100) / 100
         if (capturing || at > maxDuration || at - last < 1000 / fps - 1) return
@@ -347,7 +361,7 @@ export function RecordButton({
         fresh = true
         video.requestVideoFrameCallback(onFrame)
       }
-      video.requestVideoFrameCallback(onFrame)
+      if (!website) video.requestVideoFrameCallback(onFrame)
       draw()
       recorder.start(1000)
       voice?.start()
@@ -357,16 +371,19 @@ export function RecordButton({
           if (
             next.activeTab !== state.activeTab ||
             next.project?.root !== state.project?.root ||
-            !next.preview.selectable ||
-            !next.preview.visible ||
             next.nameQuestion !== null ||
-            // It records the user's app: a website the agent opens over it ends the clip there.
-            next.preview.website !== null
+            // An app clip ends when a website opens over it; a website clip ends when it closes.
+            (onWebsite
+              ? next.preview.website === null
+              : !next.preview.visible || !next.preview.selectable || next.preview.website !== null)
           )
             finish()
         }),
       )
-      interval = setInterval(draw, 1000 / 30)
+      interval = setInterval(async () => {
+        if (await website?.update()) fresh = true
+        draw()
+      }, 1000 / 30)
       deadline = setTimeout(finish, maxDuration)
       setLive({ started, voice })
       setPhase('recording')
@@ -404,6 +421,11 @@ export function RecordButton({
 
   const recording = phase === 'recording'
   const label = recording ? 'Stop preview recording' : 'Record preview'
+  // The capture takes what the page draws, so what the clip leaves out goes from view as well.
+  const covers =
+    !recording && state.preview.website !== null
+      ? 'Record this website. Until you stop, its form fields are black and embedded pages hidden, for you too.'
+      : null
   const waiting = { idle: null, recording: null, starting: 'Starting…', saving: 'Saving…' }[phase]
   const blocked = unavailable !== null
   return (
@@ -421,7 +443,7 @@ export function RecordButton({
           aria-disabled={(blocked && !recording) || undefined}
           onClick={() => (recording ? stop.current?.() : !blocked && openMenu())}
           aria-haspopup={recording ? undefined : 'menu'}
-          title={waiting ?? ((!recording && unavailable) || label)}
+          title={waiting ?? ((!recording && unavailable) || (covers ?? label))}
           aria-label={label}
           // Its keys in the tooltip, like the toolbar's other tools.
           shortcut={waiting ? undefined : 'recordPreview'}

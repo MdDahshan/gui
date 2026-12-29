@@ -278,6 +278,7 @@ const api: GuiApi = {
   loadCommands: () => legacyInvoke(Invoke.loadCommands),
   setProvider: (value) => legacyInvoke(Invoke.setProvider, value),
   startRecording: (narrate) => legacyInvoke(Invoke.startRecording, narrate === true),
+  recordingCovered: (id) => legacyInvoke(Invoke.recordingCovered, id),
   saveRecordingFrame: (id, at, jpeg) => legacyInvoke(Invoke.recordingFrame, id, at, jpeg),
   saveRecordingVideo: (id, chunk) => legacyInvoke(Invoke.recordingVideo, id, chunk),
   finishRecording: (id, duration, startedAt, audio) =>

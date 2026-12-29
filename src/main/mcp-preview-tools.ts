@@ -221,9 +221,12 @@ export function describeClip(clip: {
   durationMs: number
   frameCount: number
   timestamps: number[]
+  website?: string
 }) {
   const lines = [
-    `Recording ${clip.id}: ${clip.width}×${clip.height}, ${Math.round(clip.durationMs)} ms, ${clip.frameCount} frames (indexes 0–${Math.max(0, clip.frameCount - 1)}).`,
+    clip.website
+      ? `Website recording ${clip.id} (not the user's app): ${clip.width}×${clip.height}, ${Math.round(clip.durationMs)} ms, ${clip.frameCount} frames (indexes 0–${Math.max(0, clip.frameCount - 1)}). Started at:\n${fenceUntrusted('website_url', clip.website)}`
+      : `Recording ${clip.id}: ${clip.width}×${clip.height}, ${Math.round(clip.durationMs)} ms, ${clip.frameCount} frames (indexes 0–${Math.max(0, clip.frameCount - 1)}).`,
   ]
   const at = clip.timestamps.map((ms) => Math.round(ms))
   if (at.length <= LISTED_TIMESTAMPS) {

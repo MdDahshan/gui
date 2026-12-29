@@ -24,7 +24,7 @@ import { fileResponse } from './byte-range'
 import { imageSize } from './image-size'
 import type { CursorLog } from './recording-cursor'
 import { captionsVtt, transcriptText } from './recording-narration'
-import type { TraceEntry } from './recording-trace'
+import { recordedAddress, type TraceEntry } from './recording-trace'
 import { type EarlySpeech, prepareSpeech, transcribeSpeech } from './speech'
 import { speechModel } from './speech-model'
 import { thumbnail } from './thumbnail'
@@ -103,6 +103,8 @@ export const systemHearing = (): Hearing =>
 interface Draft {
   id: string
   narrated: boolean
+  /** Website address when recording an opened website rather than the user's app */
+  website: string | null
   /** Waits for a narrated clip's sound with the speech model loaded; ends with the draft */
   early: EarlySpeech | null
   dir: string
@@ -184,12 +186,15 @@ export class Recordings {
     return this.retained.has(id) || this.unsent.has(id) || this.draft?.id === id
   }
 
-  async start(narrated = false) {
+  async start(narrated = false, website: string | null = null) {
     if (this.disposed || this.draft) throw new Error('A recording is already active.')
+    const address = website && recordedAddress(website)
+    if (address && !/^https?:/.test(address)) throw new Error('This page can’t be recorded.')
     const id = randomUUID()
     const draft: Draft = {
       id,
       narrated,
+      website: address,
       early: null,
       dir: this.path(id),
       timestamps: [],
@@ -343,9 +348,16 @@ export class Recordings {
     await closeVideo(draft)
     const sound = draft.narrated && audio && isWav(audio) ? audio : null
     if (audio && !sound) throw new Error('Invalid or oversized recording audio.')
+    const name = draft.website
+      ? draft.narrated
+        ? 'Narrated website recording'
+        : 'Website recording'
+      : draft.narrated
+        ? 'Narrated recording'
+        : 'Preview recording'
     const manifest: Manifest = {
       id,
-      name: draft.narrated ? 'Narrated recording' : 'Preview recording',
+      name,
       url: `gui-recording://${recordingProjectKey(this.root)}/${id}/video.webm`,
       thumbnail: draft.thumbnail,
       durationMs,
@@ -353,6 +365,7 @@ export class Recordings {
       height: draft.height,
       frameCount: draft.timestamps.length,
       timestamps: draft.timestamps,
+      ...(draft.website ? { website: draft.website } : {}),
       ...(draft.narrated
         ? {
             narration: sound

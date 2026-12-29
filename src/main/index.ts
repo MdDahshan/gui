@@ -1089,6 +1089,7 @@ const captures = new Map<
     id: string
     store: Recordings
     tab: ReturnType<typeof tabFor>
+    website: NonNullable<ReturnType<typeof tabFor>>['recordingWebsite']
     source: import('electron').WebFrameMain
     trace: ReturnType<NonNullable<ReturnType<typeof tabFor>>['traceRecording']>
     armed: boolean
@@ -1116,14 +1117,13 @@ function registerIpc() {
     const tab = tabFor(event)
     if (
       win?.win.webContents !== event.sender ||
-      !tab?.pageShown ||
-      !tab.getState().preview.selectable ||
-      tab.getState().preview.website !== null ||
+      !tab?.canRecord ||
       !tab.recordings ||
       captures.has(event.sender.id)
     )
       throw new Error('Preview is unavailable for recording.')
     const store = tab.recordings
+    const website = tab.recordingWebsite
     // Where the system can't hear speech, Gui's own model has to be here first: a sheet offers it.
     if (narrate === true && speechModel.supported && !(await speechModel.ready())) {
       win.setSpeechSheetOpen(true)
@@ -1145,8 +1145,12 @@ function registerIpc() {
     }
     // The speech model downloads while they talk, not after they stop.
     if (narrated) void prepareTranscription()
-    const id = await store.start(narrated)
-    if (tab.recordings !== store || captures.has(event.sender.id)) {
+    const id = await store.start(narrated, website?.url)
+    if (
+      tab.recordings !== store ||
+      captures.has(event.sender.id) ||
+      tab.recordingWebsite !== website
+    ) {
       await store.discard(id)
       throw new Error('Project closed.')
     }
@@ -1168,6 +1172,7 @@ function registerIpc() {
       id,
       store,
       tab,
+      website,
       source: tab.recordingSource,
       trace,
       armed: true,
@@ -1186,7 +1191,11 @@ function registerIpc() {
         void capture.store.discard(capture.id).catch(console.error)
       })
     }
-    return { id, narrated, notice }
+    return { id, narrated, notice, website: website !== null }
+  })
+  handleLegacy(Invoke.recordingCovered, (event, id: unknown) => {
+    const capture = captures.get(event.sender.id)
+    return capture && id === capture.id ? capture.trace.covered() : null
   })
   handleLegacy(Invoke.recordingFrame, (event, id: unknown, at: unknown, jpeg: unknown) => {
     const capture = captures.get(event.sender.id)
@@ -1195,10 +1204,12 @@ function registerIpc() {
       id !== capture.id ||
       !isNumber(at) ||
       !(jpeg instanceof Uint8Array) ||
-      capture.tab?.recordings !== capture.store ||
-      !capture.tab.getState().preview.selectable
+      capture.tab?.recordings !== capture.store
     )
       return false
+    // A website closing while stopping still flushes the final video chunk: drop the late still
+    // instead of failing the clip.
+    if (!capture.tab.canRecord || capture.tab.recordingWebsite !== capture.website) return true
     return capture.store.frame(capture.id, at, jpeg)
   })
   handleLegacy(Invoke.recordingVideo, (event, id: unknown, chunk: unknown) => {
