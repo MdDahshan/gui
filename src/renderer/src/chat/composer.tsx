@@ -402,6 +402,13 @@ export function Composer({
             </Line>
           </div>
         )}
+        {meta.unsaved && (
+          <div className={cn(fromTop && 'order-last')}>
+            <Line tone="error" role="status">
+              {meta.unsaved}
+            </Line>
+          </div>
+        )}
         {meta.selectionError && (
           <Line tone="error" role="alert">
             {meta.selectionError}
