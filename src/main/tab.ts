@@ -321,6 +321,7 @@ import {
   trust,
   trustedScripts,
 } from './trust'
+import { EMPTY, readUnsent, UnsentFile } from './unsent-file'
 import { currentOffer, updateOffer } from './updates'
 import { Variations } from './variations'
 import {
@@ -918,8 +919,15 @@ export class ProjectTab implements ChatPanelOwner {
   private noticeSeen: (() => void) | null = null
   /** The turn last seen starting, so a new one is told from a permission card being answered */
   private runningTurn: string | null = null
-  /** The message being written in the chat page, for when it has to load again (`keepUnsent`) */
-  private readonly unsent: Partial<Record<UnsentPart, string>> = {}
+  /**
+   * The message being written in the chat page, for when it has to load again (`keepUnsent`).
+   * Its text is on disk too, for when Gui does (unsent-file.ts).
+   */
+  private unsent: Partial<Record<UnsentPart, string>> = {}
+  /** The project or canvas `unsent` was written for */
+  private unsentFor: string | null = null
+  /** The chat page was told to empty its box, and hasn't said it did (`emptyBox`) */
+  private emptying = false
   /**
    * The open canvas is in a git repo (canvas-git.ts): its menu offers Commit to Git. Known
    * once it's trusted and checked, as it opens and after each turn.
@@ -1595,6 +1603,7 @@ export class ProjectTab implements ChatPanelOwner {
   getChat(): ChatSnapshot {
     // A page that asks has just loaded: it starts from whether it's in sight now.
     const seen = this.panel.syncSeen()
+    this.emptying = false
     if (this.resources.chat)
       return {
         ...this.resources.chat.snapshot(),
@@ -1704,6 +1713,7 @@ export class ProjectTab implements ChatPanelOwner {
     this.ensurePreviewPartition(PREVIEW_PARTITION)
     this.opening = root
     this.openingKind = 'project'
+    this.boxFor(root)
     const resources = this.createProjectResources()
     this.resources = resources
     const generation = resources.generation
@@ -1848,6 +1858,7 @@ export class ProjectTab implements ChatPanelOwner {
     this.ensurePreviewPartition(PREVIEW_PARTITION)
     this.opening = root
     this.openingKind = 'canvas'
+    this.boxFor(root)
     const resources = this.createProjectResources()
     this.resources = resources
     const generation = resources.generation
@@ -2713,6 +2724,7 @@ export class ProjectTab implements ChatPanelOwner {
     recordings.retain(
       saved?.turns.flatMap((turn) => turn.recordings?.map((clip) => clip.id) ?? []) ?? [],
     )
+    const left = readUnsent(file)
     void recordings
       .sweep(() => chatReferences(root).then((found) => found?.recordings ?? null))
       .catch((error: unknown) => console.error('[gui] failed to clean up recordings', error))
@@ -2740,8 +2752,13 @@ export class ProjectTab implements ChatPanelOwner {
       console.error('[gui] preview tools unavailable', error)
       return null
     })
+    const draft = await left
     if (!resources.attachMcp(mcp) || !current()) return false
     resources.attachHistory(root, file)
+    resources.unsent = new UnsentFile(file)
+    // A page still loading asks for it (`getChat`); one that's there hears of it with the chat.
+    const box = resources.unsent.start(this.unsent.draft, draft)
+    if (box) this.unsent.draft = box
 
     // Made now, or once the user shows the chat of an opening that began without one.
     const startChat = () => {
@@ -2805,7 +2822,7 @@ export class ProjectTab implements ChatPanelOwner {
     chat.setCanSelect(this.canSelect)
     if (board) chat.setCanvasEmpty(board.frames.length === 0)
     this.patch({ agentId: chat.meta.agentId })
-    this.sendChat(Events.chatReset, chat.snapshot())
+    this.sendChat(Events.chatReset, { ...chat.snapshot(), unsent: this.unsent })
   }
 
   /** The chat of an opening that began without one starts: the user wants it now. */
@@ -3418,7 +3435,10 @@ export class ProjectTab implements ChatPanelOwner {
 
   closeProject() {
     const wasRemote = this.state.remote !== null
+    // Its file has the message in the box, and gives it back when it opens again.
+    const kept = this.resources.unsent !== null
     const closed = this.disposeProjectResources()
+    if (kept) this.emptyBox()
     this.problems.clear()
     void this.inspector.clearHighlight()
     this.inspector.takeNotes(null)
@@ -5484,7 +5504,14 @@ export class ProjectTab implements ChatPanelOwner {
     }
     const draft = this.activeNoteDraft
     if (draft) this.setPickNote(draft.id, draft.text)
-    return this.deliverFeedback([...this.feedbackWaiters], this.currentSelection(), message)
+    const written = this.unsent.draft
+    const sent = await this.deliverFeedback(
+      [...this.feedbackWaiters],
+      this.currentSelection(),
+      message,
+    )
+    if (sent) this.unsentSent(written)
+    return sent
   }
 
   /** Hands `picks` to `waiters`, and takes them off the page once one of the agents has them. */
@@ -6592,7 +6619,7 @@ export class ProjectTab implements ChatPanelOwner {
    * On a canvas, each image's full-quality copy (`SentImage.asset`) is saved to its assets/
    * first, and the agent is told where; a project's folder is the user's repo, so nothing is
    * written there and the copies are dropped. So are they for a session command (/compact),
-   * which goes to the agent without its images.
+   * which goes to the agent without its images. `written`: it's what was in the message box.
    */
   async sendChatMessage(
     text: string,
@@ -6600,7 +6627,9 @@ export class ProjectTab implements ChatPanelOwner {
     ids: string[] = [],
     followUp: string | null = null,
     steer = false,
+    written = false,
   ) {
+    const draft = written ? this.unsent.draft : undefined
     const recordings = this.recordings
     const chat = this.resources.chat
     if (!chat || !recordings) return false
@@ -6618,6 +6647,7 @@ export class ProjectTab implements ChatPanelOwner {
         this.resources.stillCurrent(generation) &&
         chat.send(text, images, clips, followUp, steer)
       ) {
+        this.unsentSent(draft)
         recordings.retain(ids)
         // A message from outside the chat (the board's starters): the chat shows it going.
         if (this.panel.untuck()) this.layout()
@@ -8151,7 +8181,37 @@ export class ProjectTab implements ChatPanelOwner {
   }
 
   keepUnsent(part: UnsentPart, json: string) {
+    if (this.emptying) {
+      // Until the page says its box is empty, what comes was written for the last project.
+      this.emptying = part !== 'draft' || json !== EMPTY
+      return
+    }
     this.unsent[part] = json
+    if (part === 'draft') this.resources.unsent?.keep(json)
+  }
+
+  /**
+   * `root` opens in this tab. What someone wrote for it while it was opening is still in the box
+   * when that failed; what they wrote for another project isn't this one's.
+   */
+  private boxFor(root: string) {
+    if (this.unsentFor && this.unsentFor !== root) this.emptyBox()
+    this.unsentFor = root
+  }
+
+  private emptyBox() {
+    this.unsent = {}
+    this.unsentFor = null
+    const snapshot = this.getChat()
+    this.emptying = true
+    this.sendChat(Events.chatReset, { ...snapshot, unsent: null })
+  }
+
+  /** The message in the box was sent, unless something else is in it by now. */
+  private unsentSent(draft: string | undefined) {
+    if (draft === undefined || this.unsent.draft !== draft) return
+    delete this.unsent.draft
+    this.resources.unsent?.sent()
   }
 
   /** A press in the page (the board's, from the chrome): see `ChatPanel.pagePressed`. */
