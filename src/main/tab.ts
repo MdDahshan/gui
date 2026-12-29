@@ -357,6 +357,10 @@ const REHIGHLIGHT_DELAY_MS = 900
 const ZOOM_PATCH_MS = 80
 /** How long after a camera pan settles before committing the device frame rect into WindowState. */
 const FRAME_PATCH_MS = 120
+/** A page that lays itself out quicker than this (half a frame) keeps up with a moving preview. */
+const QUICK_LAYOUT_MS = 8
+/** A frame, for the page to draw itself at the size its view has just been given */
+const DRAW_MS = 16
 /** The id a pick goes by in the overlay while it's read, before it has its own */
 const PENDING_PICK = 'pending'
 /** What a click in the overlay did, for when a second one makes it a double-click */
@@ -8572,16 +8576,21 @@ export class ProjectTab implements ChatPanelOwner {
           }
           continue
         }
+        const sent = performance.now()
         await emulation.apply(next.emulation)
+        const quick = performance.now() - sent < QUICK_LAYOUT_MS
         if (this.disposed) break
         // `ensurePreviewPartition` swapped the view and emulation meanwhile: re-apply on the new one.
         if (emulation !== this.emulation) {
           this.placementWanted ??= next
           continue
         }
-        // A newer placement arrived meanwhile: send its emulation before moving the view.
-        if (this.placementWanted) continue
+        // A newer placement arrived meanwhile: a quick page goes straight on to that one. A slow
+        // one never would catch up, so its view moves at every size it lands, and it gets to draw
+        // itself there, or it's seen at the next size's scale in this one's bounds.
+        if (this.placementWanted && quick) continue
         this.applyPreviewBounds(next.rect)
+        if (this.placementWanted) await sleep(DRAW_MS)
       }
     } finally {
       this.placing = false
