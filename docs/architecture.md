@@ -57,6 +57,14 @@ For plain HTML folders (`index.html` at the root with no `package.json` dev scri
 - Selection, floating chat positioning, crops, and screenshots convert page coordinates explicitly through the scale. Screenshots capture the page at its CSS size in display pixels.
 - **Preview camera (`src/shared/camera.ts`, `src/preload/preview.ts`):** Ctrl/⌘+wheel (or a trackpad pinch) zooms from 5% to 200% around the pointer, middle-drag pans (including through Design mode's overlay), the View menu zooms and resets to 100%, and a quiet zoom pill in the address bar appears when zoomed away from fit (click to fit again). Desktop lays out at the canvas size and device frames at their own; the camera magnifies that layout without reflowing it, and a clip `View` keeps a zoomed-in preview out of the chrome. Chromium on Linux doesn't see that clip and takes the chrome for covered, so the chrome is kept drawing meanwhile (`setPageOverChrome`). The preview preload lets the page handle wheel, middle-button `mousedown`/`auxclick`, and `pointerdown` pointer capture first (including `window` bubble listeners), applies the grabbing cursor during a drag with `webFrame.insertCSS` (no DOM mutation), updates `ViewportEdge` over `Events.previewFrame` without pushing full `WindowState` every frame, and turns Chromium's own Ctrl+wheel zoom off (`setZoomMode('manual')`).
 
+## Recent projects and canvases
+
+`src/main/recent.ts`, `src/main/last-used.ts`, `src/main/app-picture.ts`, `src/main/recent-pictures.ts`, `src/renderer/src/app/recent-tiles.tsx`
+
+- What's open comes first, then what was left last. `inUse` marks a project's folder or a canvas's id for as long as its `ProjectResources` live, and disposing them notes the time in `last-used.json`; quitting writes it at once, and every five minutes it's noted for what's open, for a crash. A canvas's last edit counts too.
+- `AppPicture` pictures the preview 1.5 s after the page last changed or was used, at most every ten seconds, and as its tab goes out of sight. Nothing waits for it. `showsApp` says which pages: only the project's own app, never a website, another address, an error, or a page on its way. With no new picture, the last one stays.
+- Pictures are at most 640 × 400 JPEGs in `project-pictures/`, named by a hash of the folder and loaded over `gui-thumb:`. Every change to the list deletes the pictures and times of what's off it.
+
 ## Motion
 
 `src/shared/motion.ts` drives dragged and thrown UI on exact analytic springs (Apple's damping-ratio and response model), started from current position and velocity so any animation can be caught or redirected mid-flight. Springs are critically damped by default; a throw overshoots slightly, projecting its landing spot from release velocity like a scroll view.
