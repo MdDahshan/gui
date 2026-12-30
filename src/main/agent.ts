@@ -1,5 +1,6 @@
 import { realpath, stat } from 'node:fs/promises'
 import { createRequire } from 'node:module'
+import { homedir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { Readable, Writable } from 'node:stream'
 import { pathToFileURL } from 'node:url'
@@ -27,6 +28,7 @@ import {
 } from './agent-binaries'
 import {
   agentFailure,
+  brokenSettings,
   displayedModes,
   errorDetail,
   formQuestions,
@@ -787,6 +789,9 @@ export class AgentSession {
         _meta: meta,
       }),
     ).catch((error: unknown) => {
+      // First: the others go by words, which a file's path may have.
+      const broken = brokenSettings(error, homedir())
+      if (broken) throw new DetailedError(broken.message, broken.detail)
       if (isAuthError(error)) throw this.signInError?.(error) ?? error
       if (refusesWindowsFolder(error, this.cwd)) {
         throw new AgentInWslError(definition.name, errorDetail(error))

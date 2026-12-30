@@ -139,6 +139,7 @@ Agents communicate over the [Agent Client Protocol](https://agentclientprotocol.
 
 ### Agent-specific rules
 
+- **Claude Code:** its adapter doesn't start a session on a settings file with a mistake in it (yours, the project's or your company's), whichever Claude Code you use, since your rules and hooks in that file wouldn't apply. The chat names the file and what's wrong in it (`brokenSettings` in `src/main/agent-protocol.ts`), and goes on where it was once that's fixed. A single rule that's wrong is left out, with a warning in the chat.
 - **Muse Code:** runs `muse acp --trust-workspace` (minimum 1.4.23, checked via `muse --version`, since older builds treat `acp` as a prompt). The flag trusts the workspace for that run only so Muse passes MCP servers and loads project skills/rules/hooks without changing Muse's own trust list (Gui only starts sessions in Gui-trusted folders). Saved `muse-model:…` IDs migrate to plain IDs.
 - **Antigravity CLI:** runs `agy acp --process-per-session` (minimum 1.5.0), required for `agy` to advertise HTTP MCP support. Replaces retired Gemini CLI: saved Gemini selections map to Antigravity CLI and resume in a new session (`currentAgentId` in `src/shared/types.ts`).
 - **OpenCode:** runs `opencode acp` (minimum 1.0.0). 0.15.0 and older have no `acp` command and take the word as a folder to open.
