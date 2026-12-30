@@ -65,7 +65,8 @@ export class AppPicture {
   private takenAt = 0
 
   constructor(
-    private readonly inSight: () => AppInSight | null,
+    /** `leaving`: its tab is on its way out of sight, no longer the window's active one. */
+    private readonly inSight: (leaving: boolean) => AppInSight | null,
     private readonly keep: (root: string, jpeg: Buffer) => void,
     private readonly small: (image: NativeImage) => Promise<Buffer | null> = smallPicture,
   ) {}
@@ -75,12 +76,12 @@ export class AppPicture {
     this.changedSince = true
     if (this.timer) clearTimeout(this.timer)
     const wait = Math.max(STILL_MS, this.takenAt + GAP_MS - Date.now())
-    this.timer = setTimeout(() => void this.take(), wait)
+    this.timer = setTimeout(() => void this.take(false), wait)
   }
 
   /** The page is about to go out of sight: pictured now, if it changed since the last time. */
   leaving() {
-    if (this.changedSince) void this.take()
+    if (this.changedSince) void this.take(true)
   }
 
   /** The project is closing. */
@@ -90,26 +91,31 @@ export class AppPicture {
     this.changedSince = false
   }
 
-  private async take() {
+  private async take(leaving: boolean) {
     if (this.timer) clearTimeout(this.timer)
     this.timer = null
-    const app = this.inSight()
+    const app = this.inSight(leaving)
     // Not the app just now: it's pictured after its next change, or as it's left.
     if (!app || this.taking) return
     this.taking = true
     this.changedSince = false
     this.takenAt = Date.now()
+    let kept = false
     try {
       const answer = await within(Promise.all([app.take(), app.covered()]), ANSWER_MS)
       if (!answer) return
       const [image, covered] = answer
       if (!image || covered) return
       const jpeg = await this.small(image)
-      if (jpeg && app.current()) this.keep(app.root, jpeg)
+      if (!jpeg || !app.current()) return
+      this.keep(app.root, jpeg)
+      kept = true
     } catch (error) {
       console.error('[gui] couldn’t picture the app', error)
     } finally {
       this.taking = false
+      // Still not pictured as it is now: tried again as it's left.
+      if (!kept && app.current()) this.changedSince = true
     }
   }
 }

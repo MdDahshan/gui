@@ -62,7 +62,7 @@ For plain HTML folders (`index.html` at the root with no `package.json` dev scri
 `src/main/recent.ts`, `src/main/last-used.ts`, `src/main/app-picture.ts`, `src/main/recent-pictures.ts`, `src/renderer/src/app/recent-tiles.tsx`
 
 - What's open comes first, then what was left last. `inUse` marks a project's folder or a canvas's id for as long as its `ProjectResources` live, and disposing them notes the time in `last-used.json`; quitting writes it at once, and every five minutes it's noted for what's open, for a crash. A canvas's last edit counts too.
-- `AppPicture` pictures the preview 1.5 s after the page last changed or was used, at most every ten seconds, and as its tab goes out of sight. Nothing waits for it. `showsApp` says which pages: only the project's own app, never a website, another address, an error, or a page on its way. With no new picture, the last one stays.
+- `AppPicture` pictures the preview 1.5 s after the page last changed or was used, at most every ten seconds, and as its tab goes out of sight, never in the background. Nothing waits for it. `showsApp` says which pages: only the project's own app, never a website, another address, an error, or a page on its way. With no new picture, the last one stays.
 - Pictures are at most 640 × 400 JPEGs in `project-pictures/`, named by a hash of the folder and loaded over `gui-thumb:`. Every change to the list deletes the pictures and times of what's off it.
 
 ## Motion

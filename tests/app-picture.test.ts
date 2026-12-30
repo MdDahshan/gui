@@ -46,6 +46,8 @@ function preview() {
   const kept: string[] = []
   const now = {
     inSight: true,
+    /** Another tab is shown */
+    background: false,
     covered: false,
     page: 'home',
     /** Pictures asked for */
@@ -53,8 +55,8 @@ function preview() {
     take: async (): Promise<NativeImage | null> => IMAGE,
     blank: false,
   }
-  const inSight = (): AppInSight | null => {
-    if (!now.inSight) return null
+  const inSight = (leaving: boolean): AppInSight | null => {
+    if (!now.inSight || (now.background && !leaving)) return null
     const { page } = now
     return {
       root: `/projects/${page}`,
@@ -127,6 +129,32 @@ test('a tab going out of sight has its last change pictured at once', async () =
   // The one its timer was for has been taken.
   await pass(60_000)
   expect(now.asked).toBe(2)
+})
+
+test('one that couldn’t be taken as its tab was left is taken as it’s left again', async () => {
+  const { now, kept, picture } = preview()
+  now.take = async () => null
+  picture.changed()
+  picture.leaving()
+  await pass(0)
+  now.take = async () => IMAGE
+  picture.leaving()
+  await pass(0)
+  expect(kept).toEqual(['/projects/home'])
+  // Nothing is left to picture.
+  picture.leaving()
+  expect(now.asked).toBe(2)
+})
+
+test('an app its agent changes behind another tab is pictured once it’s left again', async () => {
+  const { now, kept, picture } = preview()
+  now.background = true
+  picture.changed()
+  await pass(60_000)
+  expect(now.asked).toBe(0)
+  picture.leaving()
+  await pass(0)
+  expect(kept).toEqual(['/projects/home'])
 })
 
 test('the last picture stays while there’s no app to picture, and the next change tries again', async () => {

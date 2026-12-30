@@ -175,6 +175,20 @@ test('neither a page that isn’t the app nor the app’s error is pictured', as
   const page = await session.previewPage()
   await expect(page.locator('vite-error-overlay')).toBeAttached({ timeout: 30_000 })
   await leave()
+
+  // Mended behind another tab, as an agent does: it's pictured once it has been in sight.
+  await session.chrome.evaluate(() => window.gui.newTab())
+  writeFileSync(
+    join(session.fixture.root, 'src/App.tsx'),
+    'export default () => <h1 style={{ background: "red" }}>Mended</h1>',
+  )
+  await expect(page.getByRole('heading', { name: 'Mended' })).toBeAttached({ timeout: 30_000 })
+  await sleep(12_000)
+  expect(readFileSync(path).equals(before)).toBe(true)
+  await session.chrome.evaluate((id) => window.gui.selectTab(id), activeTab)
+  await sleep(500)
+  await session.chrome.evaluate(() => window.gui.newTab())
+  await expect.poll(() => readFileSync(path).equals(before)).toBe(false)
 })
 
 test('a tile’s menu, from its button or a right-click, takes a project off the list with its picture', async ({

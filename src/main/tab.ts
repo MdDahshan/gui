@@ -1065,7 +1065,8 @@ export class ProjectTab implements ChatPanelOwner {
   private pageStatus = 0
   /** The app as it was left, for its tile on the start screen (app-picture.ts) */
   private readonly picture = new AppPicture(
-    () => this.appInSight(),
+    // In the background it stays as it was left, whatever an agent does to it.
+    (leaving) => (leaving || this.host.isActive(this) ? this.appInSight() : null),
     (root, jpeg) => {
       const kept = keepPicture(root, jpeg).then((kept) => (kept ? this.shareRecent() : undefined))
       kept.catch((error: unknown) => console.error('[gui] couldn’t keep the app’s picture', error))
