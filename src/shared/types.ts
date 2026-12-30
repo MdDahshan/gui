@@ -30,6 +30,13 @@ export const AGENTS: readonly AgentInfo[] = [
 ]
 
 export const DEFAULT_AGENT_ID: AgentId = 'claude'
+
+/** What people know an agent by, where its own name doesn't say it. */
+const ALSO_KNOWN: Record<AgentId, string> = { antigravity: 'Gemini' }
+
+/** That name, or null for an agent people know by its own. */
+export const alsoKnownAs = (id: AgentId) => (Object.hasOwn(ALSO_KNOWN, id) ? ALSO_KNOWN[id] : null)
+
 export const CUSTOM_AGENT_PREFIX = 'custom:'
 
 /**
@@ -114,6 +121,13 @@ export interface AgentChoice {
    * list is `ChatMeta.models`) and for one that isn't ready to take a message.
    */
   models: AgentModelList | null
+}
+
+/** An agent a chat can't switch to: its picker only finds it by name, and says why. */
+export interface UnlistedAgent {
+  id: AgentId
+  name: string
+  note: 'Not installed' | 'Off'
 }
 
 /** An agent's models for listing: its model setting, and its provider setting when it has one. */
@@ -938,6 +952,14 @@ export type OpenRequestPrompt =
   | { id: string; kind: 'folder'; folder: string }
   | { id: string; kind: 'url'; origin: string; url: string; title?: string }
 
+/**
+ * Which agent to use, on Gui's first start (main/first-agent.ts). `finding`: Gui doesn't know yet
+ * what's installed. `ask`: several agents are, and the start screen asks. `one`: a single one is,
+ * so it's the one. Null with none installed, once an agent was picked or put to work, and for
+ * whoever used Gui before it asked.
+ */
+export type FirstAgent = 'finding' | 'ask' | 'one' | null
+
 export interface WindowState {
   project: ProjectInfo | null
   /** Set when this tab previews a remote dev server via `gui_open_url`; null otherwise */
@@ -960,6 +982,7 @@ export interface WindowState {
   /** The user's home folder, so paths can show it as ~ */
   home: string
   agents: AgentHealth[]
+  firstAgent: FirstAgent
   setup: ProjectSetup | null
   /** The open project's branch; null outside a repository */
   branch: BranchStatus | null
@@ -1567,6 +1590,8 @@ export interface ChatMeta {
    * it, and a new chat after that.
    */
   agents: AgentChoice[]
+  /** Gui's other agents, which the picker's search still finds, so nobody looks for one in vain */
+  unlistedAgents: UnlistedAgent[]
   /**
    * The models picked or used most recently, newest first, across the listed agents, with the
    * name each agent gives it; ones whose agent is switched off or no longer lists them are left out.

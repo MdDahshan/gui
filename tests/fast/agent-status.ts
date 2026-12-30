@@ -1230,3 +1230,40 @@ test('Check again pressed while the newer one’s models are read goes ahead at 
   await Promise.all([check, current])
   expect(seen).toEqual(['checking', 'ready'])
 })
+
+// Which agents there are, for a first start (first-agent.ts): Claude Code and Codex are looked for
+// on their own, after the rest, and read as there until then.
+const onlyThere = (...ids: AgentId[]) => {
+  for (const { id } of AGENTS) if (!ids.includes(id)) missing.add(id)
+}
+
+test('what’s installed is only told once Claude Code and Codex have been looked for too', async () => {
+  onlyThere('claude', 'codex', 'antigravity')
+  noClaude = true
+  store = new AgentHealthStore()
+  const told: string[] = []
+  store.on('change', () => {
+    const now = JSON.stringify(store.installed())
+    if (told.at(-1) !== now) told.push(now)
+  })
+  expect(store.installed()).toBeNull()
+  await store.checkOnLaunch('claude')
+  expect(told).toEqual(['null', '["codex","antigravity"]'])
+  // Looked for again (Check again), it stays known.
+  await store.checkAll()
+  expect(told).toEqual(['null', '["codex","antigravity"]'])
+})
+
+test('an agent that’s there but not ready is installed; one Gui could download, or that’s off, isn’t', async () => {
+  onlyThere('claude', 'codex', 'grok', 'pi')
+  setPrefs({ disabledAgents: ['pi'] })
+  // Their own Codex, too old for Gui, is still the one they use.
+  codexTooOld = true
+  noClaude = true
+  signedOut.add('grok')
+  store = new AgentHealthStore()
+  await store.checkOnLaunch('grok')
+  expect(statusOf('grok')).toBe('signed-out')
+  expect(statusOf('codex')).toBe('not-installed')
+  expect(store.installed()).toEqual(['codex', 'grok'])
+})

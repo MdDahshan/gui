@@ -41,7 +41,8 @@ import {
 } from '../../../shared/types'
 import { InstallProgress } from '../agents/agent-card'
 import { AgentList } from '../agents/agent-list'
-import { ConnectAgent, checkingAgents } from '../agents/connect-agent'
+import { AgentQuestion, alwaysAsked } from '../agents/agent-question'
+import { ConnectAgent, checkingAgents, setsUp } from '../agents/connect-agent'
 import { Board } from '../board/board'
 import { gui } from '../lib/api'
 import { cn } from '../lib/cn'
@@ -2177,7 +2178,19 @@ function StartScreen({ state }: { state: WindowState }) {
   const outdated = state.agents.some(({ id, enabled, update }) => {
     return id === state.agentId && enabled && update !== null
   })
+  // Gui's first start (main/first-agent.ts): which agent, once it knows what's installed. The
+  // question stays when it's answered, with what that agent needs next, until a project opens.
+  const { firstAgent } = state
+  const [asks, setAsks] = useState(false)
+  if (firstAgent === 'ask' && !asks) setAsks(true)
+  // The one agent there is, which only its own row can sign in: no other is offered.
+  const own = firstAgent === 'one' && !setsUp(state.agentId)
+  // Found out while the screen is up: what comes then takes the place kept for it.
+  const [keepsPlace] = useState(firstAgent === 'finding')
   const connect =
+    !asks &&
+    !own &&
+    firstAgent !== 'finding' &&
     !anyReady &&
     !outdated &&
     (connecting || !checkingAgents(state.agents, state.agentId)) &&
@@ -2254,11 +2267,7 @@ function StartScreen({ state }: { state: WindowState }) {
         </div>
         {/* Nothing works without an agent, so setting one up comes before opening a project */}
         {connect ? (
-          <ConnectAgent
-            agents={state.agents}
-            agentId={state.agentId}
-            onOtherAgents={() => setOtherAgents(true)}
-          />
+          <ConnectAgent agents={state.agents} onOtherAgents={() => setOtherAgents(true)} />
         ) : (
           actions
         )}
@@ -2361,7 +2370,43 @@ function StartScreen({ state }: { state: WindowState }) {
       )}
 
       {/* While connecting is offered, it's the one way to set an agent up */}
-      {!connect && <AgentList agents={state.agents} agentId={state.agentId} />}
+      {!connect && (
+        <AgentPlace state={state} asks={asks && firstRun} keepsPlace={keepsPlace && firstRun} />
+      )}
+    </div>
+  )
+}
+
+/**
+ * The start screen's agent: the question on a first start, or the one in use. `keepsPlace`: Gui
+ * didn't know yet what's installed as the screen opened. The question's place is kept from the
+ * start, and a longer list runs on below it, so nothing over it moves as it comes in.
+ */
+function AgentPlace({
+  state: { agents, agentId, firstAgent },
+  asks,
+  keepsPlace,
+}: {
+  state: WindowState
+  asks: boolean
+  keepsPlace: boolean
+}) {
+  const shown = asks ? (
+    <AgentQuestion agents={agents} agentId={agentId} />
+  ) : (
+    firstAgent !== 'finding' && <AgentList agents={agents} agentId={agentId} />
+  )
+  if (!keepsPlace) return shown
+  return (
+    <div className="relative">
+      <div className="invisible" inert>
+        <AgentQuestion agents={agents.filter(alwaysAsked)} agentId={agentId} />
+      </div>
+      {shown && (
+        <div className="absolute inset-x-0 top-0 animate-fade-in pb-20 motion-reduce:animate-row-fade">
+          {shown}
+        </div>
+      )}
     </div>
   )
 }

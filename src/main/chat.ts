@@ -3102,13 +3102,12 @@ export class ChatController extends EventEmitter<ChatEvents> {
 
   /** The other agents' models and the recent ones, as checks, Settings and picks change them. */
   private refreshPicker() {
-    const { agents, recentModels } = pickerFields(this.meta.agentId, this.meta.models)
-    const patch: Partial<ChatMeta> = {}
-    if (JSON.stringify(agents) !== JSON.stringify(this.meta.agents)) patch.agents = agents
-    if (JSON.stringify(recentModels) !== JSON.stringify(this.meta.recentModels)) {
-      patch.recentModels = recentModels
-    }
-    if (patch.agents || patch.recentModels) this.patchMeta(patch)
+    const next = pickerFields(this.meta.agentId, this.meta.models)
+    const changed = (['agents', 'unlistedAgents', 'recentModels'] as const).filter(
+      (field) => JSON.stringify(next[field]) !== JSON.stringify(this.meta[field]),
+    )
+    if (changed.length === 0) return
+    this.patchMeta(Object.fromEntries(changed.map((field) => [field, next[field]])))
   }
 
   /**

@@ -129,6 +129,7 @@ import { applyDevFlags } from './dev-flags'
 import { developerTools } from './developer-tools'
 import { deviceUnavailable, lookForDevices } from './device/registry'
 import { askAgain } from './early-page'
+import { pickInstalledAgent } from './first-agent'
 import { diskOf, driveSilent, lookAtFolder, shared } from './folder-lookup'
 import { cloneGitHub } from './github'
 import { endHalfCopies, FolderStays, orStopped } from './half-copy'
@@ -2999,6 +3000,8 @@ if (!app.requestSingleInstanceLock()) {
     buildMenu()
     // Restart to Update shows in the app menu once a new version is downloaded.
     updateOffer.on('change', () => buildMenu())
+    // Before the windows hear of it: on a first start, they show the agent it picks.
+    agentHealth.on('change', pickInstalledAgent)
     // The Agent menu lists what's installed and signed in.
     agentHealth.on('change', onAgentHealth)
     // Pick up agents installed (or added to agents.json) while Gui was in the background.

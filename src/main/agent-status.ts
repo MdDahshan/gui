@@ -155,6 +155,8 @@ const unchecked = (
 export class AgentHealthStore extends EventEmitter<{ change: [health: AgentHealth[]] }> {
   /** Every agent by id, once first used; see `health`. */
   private known: Map<AgentId, AgentHealth> | null = null
+  /** Which CLIs are on the PATH has been looked at once: until then every agent reads as there */
+  private scanned = false
   private running = new Map<AgentId, Promise<void>>()
   /** Sign-in methods the agent offered when it said the user isn't signed in */
   private methods = new Map<AgentId, AuthMethod>()
@@ -236,6 +238,24 @@ export class AgentHealthStore extends EventEmitter<{ change: [health: AgentHealt
 
   has(id: AgentId) {
     return this.health.has(id)
+  }
+
+  /**
+   * The agents there are on this computer and switched on. Null until that's known: the first scan
+   * is over, and Claude Code and Codex, which it doesn't look for, have been. A Claude Code too old
+   * for Gui is there all the same: it's the one its owner uses.
+   */
+  installed(): AgentId[] | null {
+    const agents = this.list().filter((agent) => agent.enabled)
+    const lookingFor = ({ id, status, binary, install }: AgentHealth) =>
+      pinnedAgent(id) !== null &&
+      (status === 'unknown' || status === 'checking') &&
+      binary === null &&
+      install === null
+    if (!this.scanned || agents.some(lookingFor)) return null
+    const there = ({ status, install }: AgentHealth) =>
+      install === 'update' || (status !== 'not-installed' && install === null)
+    return agents.filter(there).map((agent) => agent.id)
   }
 
   /** Re-reads agents.json and which CLIs are on PATH, without starting any agent. */
@@ -734,9 +754,11 @@ export class AgentHealthStore extends EventEmitter<{ change: [health: AgentHealt
       )
     }
     const changed =
+      !this.scanned ||
       customError !== this.customError ||
       JSON.stringify([...next.values()]) !== JSON.stringify(this.list())
     this.known = next
+    this.scanned = true
     this.customError = customError
     if (changed) this.emit('change', this.list())
   }

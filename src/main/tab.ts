@@ -171,6 +171,7 @@ import { type DeviceSession, type OpenApp, openPage, showDevice } from './device
 import { type Answer, EarlyPage } from './early-page'
 import { defaultPackageManagerForPath } from './executables'
 import { ExternalOpens, USER_GESTURES } from './external-opens'
+import { chooseAgent, firstAgent, settleAgent } from './first-agent'
 import { FixWatch } from './fix-watch'
 import { Guides } from './guides'
 import { CloneStopped } from './half-copy'
@@ -1192,6 +1193,7 @@ export class ProjectTab implements ChatPanelOwner {
       recent: recentSoFar(),
       home: app.getPath('home'),
       agents: agentHealth.list(),
+      firstAgent: firstAgent(),
       setup: null,
       branch: null,
       developerTools: shownTools(developerTools.state),
@@ -2890,6 +2892,7 @@ export class ProjectTab implements ChatPanelOwner {
     board: BoardSession | null,
     inheritedAgent: AgentId | null = null,
   ) {
+    settleAgent()
     // Opening doesn't wait for the shell's environment, still loading just after launch:
     // checkpoints' git, the agent and the dev server each wait for it before they spawn.
     const store = join(app.getPath('userData'), 'checkpoints')
@@ -8105,14 +8108,17 @@ export class ProjectTab implements ChatPanelOwner {
       void chat.setAgent(agentId)
       return
     }
-    setPrefs({ agentId })
-    this.patch({ agentId })
+    chooseAgent(agentId)
+    this.showDefaultAgent()
   }
 
-  /** Without a chat, the tab's agent is the default: it follows Settings. */
+  /** Without a chat, the tab's agent is the default: it follows Settings, and the first start's. */
   showDefaultAgent() {
+    if (this.resources.chat) return
     const { agentId } = getPrefs()
-    if (!this.resources.chat && this.state.agentId !== agentId) this.patch({ agentId })
+    const first = firstAgent()
+    if (this.state.agentId === agentId && this.state.firstAgent === first) return
+    this.patch({ agentId, firstAgent: first, agents: agentHealth.list() })
   }
 
   setChatSidebarSide(side: 'left' | 'right') {
@@ -9763,7 +9769,8 @@ export class ProjectTab implements ChatPanelOwner {
     if (!this.chatView.webContents.isDestroyed()) this.chatView.webContents.send(channel, payload)
   }
 
-  private onAgentHealth = (agents: TabState['agents']) => this.patch({ agents })
+  private onAgentHealth = (agents: TabState['agents']) =>
+    this.patch({ agents, firstAgent: firstAgent() })
 
   private onDeveloperTools = (status: DeveloperToolsStatus) =>
     this.patch({ developerTools: shownTools(status) })
