@@ -58,8 +58,10 @@ function parse(text: string | null): [string, number][] {
 function save() {
   const newest = [...times].sort(([, a], [, b]) => b - a)
   for (const [key] of newest.slice(MAX_LAST_USED)) times.delete(key)
-  // Not before it's read: what it says of the others would be lost.
-  void lastUsedRead().then((known) => known && saved.changed())
+  // At once when it can be, as quitting may be next. Not before it's read, though: what it says of
+  // the others would be lost.
+  if (read) saved.changed()
+  else void lastUsedRead().then((known) => known && saved.changed())
 }
 
 function noteOpen() {

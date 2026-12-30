@@ -103,7 +103,7 @@ export class AppPicture {
       const answer = await within(Promise.all([app.take(), app.covered()]), ANSWER_MS)
       if (!answer) return
       const [image, covered] = answer
-      if (!image || covered || !app.current()) return
+      if (!image || covered) return
       const jpeg = await this.small(image)
       if (jpeg && app.current()) this.keep(app.root, jpeg)
     } catch (error) {

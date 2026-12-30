@@ -81,7 +81,10 @@ export function RecentTiles({ items, onEmptied }: { items: Recent[]; onEmptied: 
   )
 }
 
-/** One project or canvas: its picture, its name and when it was last used. Its menu is the "more" button's, or a right-click's. */
+/**
+ * One project or canvas: its picture, its name and when it was last used. Its menu is the "more"
+ * button's, or a right-click's.
+ */
 function Tile({ item }: { item: Recent }) {
   const { id, canvas, name, when, said, folder, missing } = item
   const open = () => (canvas ? gui.openBoard(id) : void gui.openRecent(id))
@@ -145,7 +148,11 @@ function Picture({ item }: { item: Recent }) {
   return (
     <span
       aria-hidden="true"
-      className="pointer-events-none relative block aspect-8/5 w-full overflow-hidden rounded-lg bg-fill"
+      className={cn(
+        'pointer-events-none relative block aspect-8/5 w-full overflow-hidden rounded-lg',
+        // Words alone are on paper; the canvas's ground would make a wall of gray of them.
+        pictures.length > 0 ? 'bg-fill' : 'bg-surface',
+      )}
     >
       {pictures.length > 0 ? (
         <span
