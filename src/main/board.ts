@@ -143,7 +143,7 @@ const forgetKept = (ids: readonly string[]) =>
   )
 
 /**
- * The id of the canvas at `root` (as `canvasAt` gives it), remembered under Recent canvases;
+ * The id of the canvas at `root` (as `canvasAt` gives it), remembered under Recent;
  * null when it isn't one. A folder of the user's gets one the first time it opens.
  */
 export async function canvasId(root: string): Promise<string | null> {

@@ -612,7 +612,7 @@ async function newProject(
   if (folder) openSafely(target, await createProject(name, folder, template))
 }
 
-/** A canvas by its id, as Recent canvases and the start screen name it. */
+/** A canvas by its id, as the start screen names it. */
 async function openBoardIn(target: ProjectWindow | undefined, id: string, into?: ProjectTab) {
   const root = await canvasRoot(id)
   if (root) await openCanvasAt(target, root, into)
@@ -693,7 +693,7 @@ async function openExistingCanvas(target: ProjectWindow) {
   await openCanvasAt(target, root)
 }
 
-/** A canvas in a folder of the user's isn't there any more; it can leave Recent canvases. */
+/** A canvas in a folder of the user's isn't there any more; it can leave Recent. */
 async function canvasGone(target: ProjectWindow | undefined, id: string, root: string) {
   const options = {
     type: 'warning' as const,

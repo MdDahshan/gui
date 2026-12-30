@@ -2090,7 +2090,7 @@ function ProjectForm({
 
 /**
  * The start screen: what Gui does, opening a project (or a recent one), and the agent that
- * will do the work, and once there are any, recent chats and projects.
+ * will do the work, and once there are any, recent projects and canvases.
  */
 function EmptyState({ state }: { state: WindowState }) {
   const account = useAccount()
