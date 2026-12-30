@@ -21,7 +21,7 @@ How to use Gui day to day: setting up an agent, opening projects, editing in des
 
 ## Getting started
 
-1. Open Gui and connect a coding agent on the start screen. Claude Code and Codex can be installed and signed in right inside Gui.
+1. Open Gui and pick the coding agent you use on the start screen. Claude Code and Codex can be installed and signed in right inside Gui.
 2. Click **Open project…** (⌘O) and choose a project folder, or click **New canvas** (⌥⌘N) to design without a project.
 3. Press ⌘D to enter design mode, click an element or drag around an area, and say what should change.
 
@@ -31,7 +31,9 @@ The preview updates as your agent edits your code. Click **Undo** on any message
 
 Gui speaks the [Agent Client Protocol](https://agentclientprotocol.com) and runs the agent on your computer using your own login and plan.
 
-On the start screen, Gui shows your current agent and its next step:
+The first time you open Gui, it asks **Which agent do you use?** and lists Claude Code, Codex, Antigravity CLI (Google's agent for Gemini), and any other agent it finds on your computer. What you pick is your **Default agent**, for every new project; change it any time in **Settings → Agents**. You don't have to answer: opening a project uses the agent with the tick. With exactly one agent installed, Gui picks that one without asking. With none, Gui helps you get one: it sets up Claude Code or Codex itself, and for Gemini it opens Google's page, where you install Antigravity CLI.
+
+From then on, the start screen shows your current agent and its next step:
 
 - **Install** downloads Claude Code or Codex for Gui, or opens the install page for other agents. After an update of Gui that needs a newer one, Gui fetches it by itself, and the one you have works meanwhile.
 - **Sign in** signs you in directly for Claude Code and Codex, or runs the login command in a terminal for other agents.
@@ -56,7 +58,7 @@ If you install or sign in to an agent in a terminal, Gui notices when you come b
 | Cursor | `cursor-agent acp`, or `agent acp` when that command belongs to Cursor | `cursor-agent login` |
 | fx | `fx acp` | `fx login` |
 | jcode | `jcode acp` | `jcode` (runs first-time setup) |
-| Antigravity CLI | `agy acp --process-per-session` (agy 1.5.0+) | `agy acp --login` |
+| Antigravity CLI (Gemini) | `agy acp --process-per-session` (agy 1.5.0+) | `agy acp --login` |
 
 ### Custom agents
 

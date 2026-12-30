@@ -45,6 +45,7 @@ One word per concept across every user-facing string. Internal code names can di
 | undo history | checkpoint, snapshot, version | Settings → Storage (`storage-section.tsx`, `settings.ts`) | `"Undo history · Saved states that power Undo"`, `"Clear undo history?"` |
 | Ready | Installed (as status) | start screen, Settings (`agent-status.tsx`) | Unchecked installed agents read **Not checked** with **Check now** |
 | Not installed | not on your PATH | start screen, Settings, Agent menu sublabel | Button: `"Install {name}"` (in Settings: `"Install"` with accessible name). Hint uses `THIS_COMPUTER` |
+| Antigravity CLI, with **Gemini** beside it | Gemini CLI, Google | start screen, Settings → Agents, agent search (`also-known.tsx`) | The agent's own name, then the word people know it by. Where people choose what they pay for (`"Continue with Gemini"`), Gemini comes first |
 | Turn on / Off | Enable, Enabled | agent card (`agent-card.tsx`), Settings switch (`agent-row.tsx`) | Status `"Off"`; switch label is the agent's name |
 | Update needed | Unavailable, outdated | agent status (a version older than Gui runs) | Button: `"Update {name}"`, or `"Copy command"` on Windows |
 | Unavailable | error, failed | agent status | Button: `"Try again"` |
