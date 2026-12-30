@@ -55,12 +55,16 @@ export interface AppInSight {
   covered: () => Promise<boolean>
   /** Still the same page of the same opening: otherwise the picture may be another's */
   current: () => boolean
+  /** It's a phone's screen, with the phone's own clock and bars on it */
+  phone: boolean
 }
 
 export class AppPicture {
   private timer: NodeJS.Timeout | null = null
   /** The page may look different from its last picture */
   private changedSince = false
+  /** Something lay over the app when it was last looked at */
+  private wasCovered = false
   private taking = false
   private takenAt = 0
 
@@ -68,7 +72,10 @@ export class AppPicture {
     /** `leaving`: its tab is on its way out of sight, no longer the window's active one. */
     private readonly inSight: (leaving: boolean) => AppInSight | null,
     private readonly keep: (root: string, jpeg: Buffer) => void,
-    private readonly small: (image: NativeImage) => Promise<Buffer | null> = smallPicture,
+    private readonly small: (
+      image: NativeImage,
+      phone: boolean,
+    ) => Promise<Buffer | null> = smallPicture,
   ) {}
 
   /** The page loaded or updated, or somebody used it: pictured once it's left alone. */
@@ -77,6 +84,11 @@ export class AppPicture {
     if (this.timer) clearTimeout(this.timer)
     const wait = Math.max(STILL_MS, this.takenAt + GAP_MS - Date.now())
     this.timer = setTimeout(() => void this.take(false), wait)
+  }
+
+  /** Its tab is in sight again: what couldn't be pictured, or changed meanwhile, is now. */
+  shown() {
+    if (this.changedSince) this.changed()
   }
 
   /**
@@ -92,13 +104,14 @@ export class AppPicture {
     if (this.timer) clearTimeout(this.timer)
     this.timer = null
     this.changedSince = false
+    this.wasCovered = false
   }
 
   private async take(leaving: boolean) {
     if (this.timer) clearTimeout(this.timer)
     this.timer = null
     const app = this.inSight(leaving)
-    // Not the app just now: it's pictured after its next change, or as it's left.
+    // Not the app just now: it's pictured after its next change, or once its tab is in sight again.
     if (!app || this.taking) return
     this.taking = true
     this.changedSince = false
@@ -108,8 +121,11 @@ export class AppPicture {
       const answer = await within(Promise.all([app.take(), app.covered()]), ANSWER_MS)
       if (!answer) return
       const [image, covered] = answer
-      if (!image || covered) return
-      const jpeg = await this.small(image)
+      const before = this.wasCovered
+      this.wasCovered = covered
+      // An error that goes just as its tab is left can still be in the picture.
+      if (!image || covered || (leaving && before)) return
+      const jpeg = await this.small(image, app.phone)
       if (!jpeg || !app.current()) return
       this.keep(app.root, jpeg)
       kept = true
@@ -117,7 +133,7 @@ export class AppPicture {
       console.error('[gui] couldn’t picture the app', error)
     } finally {
       this.taking = false
-      // Still not pictured as it is now: tried again as it's left.
+      // Still not pictured as it is now: tried again as it's left, or in sight again.
       if (!kept && app.current()) this.changedSince = true
     }
   }
@@ -156,13 +172,25 @@ export function isBlank(pixels: Uint8Array) {
   return true
 }
 
+/**
+ * A phone's screen without its top and bottom, `rows` in all: its clock and its browser's bars are
+ * there before the app is, and on an empty screen too.
+ */
+export function betweenBars(pixels: Uint8Array, rows: number) {
+  const row = pixels.length / rows
+  const bars = Math.ceil(rows / 8)
+  return pixels.subarray(bars * row, (rows - bars) * row)
+}
+
 /** The picture as it's kept, a JPEG; null when there's nothing on it. */
-async function smallPicture(image: NativeImage): Promise<Buffer | null> {
+async function smallPicture(image: NativeImage, phone: boolean): Promise<Buffer | null> {
   if (image.isEmpty()) return null
   const { width, height } = image.getSize()
   const { part, size } = pictureSize(width, height)
   const small = image.crop(part).resize({ ...size, quality: 'good' })
-  if (small.isEmpty() || isBlank(small.toBitmap())) return null
+  if (small.isEmpty()) return null
+  const pixels = small.toBitmap()
+  if (isBlank(phone ? betweenBars(pixels, size.height) : pixels)) return null
   // By way of a PNG it has the web's colors, not the display's own (thumbnail.ts).
   return nativeImage.createFromBuffer(await pngOf(small)).toJPEG(QUALITY)
 }

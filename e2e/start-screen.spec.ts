@@ -221,7 +221,7 @@ test('neither a page that isn’t the app nor the app’s error is pictured', as
   await expect(page.locator('vite-error-overlay')).toBeAttached({ timeout: 30_000 })
   await leave()
 
-  // Mended behind another tab, as an agent does: it's pictured once it has been in sight.
+  // Mended behind another tab, as an agent does: it's pictured once it's in sight again.
   await session.chrome.evaluate(() => window.gui.newTab())
   writeFileSync(
     join(session.fixture.root, 'src/App.tsx'),
@@ -231,8 +231,6 @@ test('neither a page that isn’t the app nor the app’s error is pictured', as
   await sleep(12_000)
   expect(readFileSync(path).equals(before)).toBe(true)
   await session.chrome.evaluate((id) => window.gui.selectTab(id), activeTab)
-  await sleep(500)
-  await session.chrome.evaluate(() => window.gui.newTab())
   await expect.poll(() => readFileSync(path).equals(before)).toBe(false)
 })
 

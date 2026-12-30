@@ -1576,6 +1576,7 @@ export class ProjectTab implements ChatPanelOwner {
     if (this.panel.looking) this.noticeSeen?.()
     void this.refreshBranch()
     this.listenToChrome()
+    this.picture.shown()
   }
 
   /**
@@ -3954,6 +3955,7 @@ export class ProjectTab implements ChatPanelOwner {
         take: async () => nativeImage.createFromBuffer(Buffer.from(await device.screenshot())),
         covered: async () => false,
         current: () => resources.stillCurrent(generation) && resources.device === device,
+        phone: true,
       }
     }
     const wc = this.preview.webContents
@@ -3967,6 +3969,7 @@ export class ProjectTab implements ChatPanelOwner {
       take: () => wc.capturePage(crop, { stayHidden: true }),
       covered: () => showsErrorScreen(this.inspector),
       current: () => resources.stillCurrent(generation) && !wc.isDestroyed() && wc.getURL() === url,
+      phone: false,
     }
   }
 

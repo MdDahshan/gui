@@ -3,6 +3,7 @@ import type { NativeImage } from 'electron'
 import {
   type AppInSight,
   AppPicture,
+  betweenBars,
   isBlank,
   pictureSize,
   showsApp,
@@ -66,6 +67,7 @@ function preview() {
       },
       covered: async () => now.covered,
       current: () => now.page === page,
+      phone: false,
     }
   }
   const picture = new AppPicture(
@@ -167,6 +169,39 @@ test('an app its agent changes behind another tab is pictured once it’s left a
   expect(kept).toEqual(['/projects/home'])
 })
 
+test('an app its agent changed behind another tab is pictured once it’s in sight again', async () => {
+  const { now, kept, picture } = preview()
+  now.background = true
+  picture.changed()
+  await pass(60_000)
+  now.background = false
+  picture.shown()
+  await pass(1_000)
+  expect(now.asked).toBe(0)
+  await pass(1_000)
+  expect(kept).toEqual(['/projects/home'])
+  // Only looked at again, it's as it was.
+  picture.shown()
+  await pass(60_000)
+  expect(now.asked).toBe(1)
+})
+
+test('an error mended just as its tab is left isn’t pictured, and the mended app is', async () => {
+  const { now, kept, picture } = preview()
+  now.covered = true
+  picture.changed()
+  await pass(2_000)
+  // Gone by the time the page is asked, but not yet from what was drawn.
+  now.covered = false
+  picture.leaving()
+  await pass(0)
+  expect(now.asked).toBe(2)
+  expect(kept).toEqual([])
+  picture.shown()
+  await pass(20_000)
+  expect(kept).toEqual(['/projects/home'])
+})
+
 test('the last picture stays while there’s no app to picture, and the next change tries again', async () => {
   const { now, kept, picture } = preview()
   const tries = async () => {
@@ -240,6 +275,7 @@ test('a picture that can’t be made is said, not thrown', async () => {
         take: async () => IMAGE,
         covered: async () => false,
         current: () => true,
+        phone: false,
       }),
       () => {},
       () => Promise.reject(new Error('The disk is full')),
@@ -282,4 +318,18 @@ test('a page with nothing on it is blank, whatever its color', () => {
   expect(isBlank(almost)).toBe(true)
   almost[41 * 4 + 1] = 120
   expect(isBlank(almost)).toBe(false)
+})
+
+test('a phone’s screen with only its own clock and bars on it is blank', () => {
+  // 20 wide and 40 tall, black.
+  const screen = new Uint8Array(20 * 40 * 4)
+  const draw = (row: number) => screen.fill(255, row * 80 + 20, row * 80 + 60)
+  // Its clock, and the bar at the bottom.
+  draw(2)
+  draw(38)
+  expect(isBlank(screen)).toBe(false)
+  expect(isBlank(betweenBars(screen, 40))).toBe(true)
+  // The app's first words.
+  draw(6)
+  expect(isBlank(betweenBars(screen, 40))).toBe(false)
 })
