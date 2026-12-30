@@ -60,7 +60,10 @@ const timesFile = join(userData, 'last-used.json')
 const pictures = join(userData, 'project-pictures')
 const saved = (): Record<string, number> => JSON.parse(readFileSync(timesFile, 'utf8'))
 const listed = async () => withChats(await loadRecent())
-const settled = () => new Promise((resolve) => setTimeout(resolve, 60))
+/** Waits until `there`, two seconds at most: a busy computer writes slowly. */
+async function until(there: () => boolean) {
+  for (let i = 0; i < 100 && !there(); i++) await new Promise((resolve) => setTimeout(resolve, 20))
+}
 const DAY = 24 * 3600_000
 /** Time stands still, but for this */
 let now = 1_800_000_000_000
@@ -105,7 +108,7 @@ try {
   later(2 * DAY)
   assert.ok(noted)
   ;(noted as () => void)()
-  await settled()
+  await until(() => saved()['/work/blog'] === now)
   assert.equal(saved()['/work/blog'], now)
 
   // Quitting: the file has it before Gui is gone, which nothing after this could see to.
