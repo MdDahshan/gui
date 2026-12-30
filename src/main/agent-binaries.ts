@@ -61,7 +61,7 @@ export type BinaryStatus =
       mismatch: 'older' | 'newer' | null
       /** The oldest version Gui accepts */
       needed: string
-      /** Gui installed a copy before it was updated itself, and needs a newer one now */
+      /** Gui installed a copy before it was updated itself, and that's too old for it now */
       outdated: boolean
     }
 
@@ -93,6 +93,8 @@ function registry() {
 }
 
 const agentsDir = () => join(app.getPath('userData'), 'agents')
+/** How the folder of a copy that's being removed begins */
+const ASIDE = '.old-'
 const installDir = (id: PinnedAgentId, spec: AgentBinary) =>
   join(agentsDir(), id, folderFor(spec.version))
 
@@ -317,6 +319,7 @@ async function resolve(id: PinnedAgentId): Promise<BinaryStatus> {
   // An exact copy Gui installed always matches its adapter.
   const own = join(installDir(id, spec), 'package', spec.bin)
   if (await isExecutable(own)) {
+    void removeEarlier(id, spec)
     return { kind: 'ready', binary: { path: own, version: spec.cliVersion, source: 'gui' } }
   }
   const found = await findInstalled(id, spec)
@@ -329,20 +332,74 @@ async function resolve(id: PinnedAgentId): Promise<BinaryStatus> {
       return { kind: 'ready', binary: { path: dev, version: spec.cliVersion, source: 'bundled' } }
     }
   }
+  const earlier = await findEarlier(id, spec)
+  if (earlier && compatible(id, earlier.version, spec)) {
+    ranEarlier.add(id)
+    return { kind: 'ready', binary: { ...earlier, source: 'gui' } }
+  }
   return {
     kind: 'missing',
     found,
     mismatch: found ? mismatch(found.version, spec) : null,
     needed: spec.minCliVersion,
-    outdated: await hasInstalled(id),
+    outdated: earlier !== null && mismatch(earlier.version, spec) === 'older',
   }
 }
 
-/** Whether a copy Gui installed is there, of whichever version: it's kept until the next is in. */
-async function hasInstalled(id: PinnedAgentId) {
-  const entries = await readdir(join(agentsDir(), id)).catch(() => [])
-  return entries.some((entry) => !entry.startsWith('.'))
+/**
+ * The newest copy Gui installed before it was updated itself: it keeps the agent working until the
+ * pinned one is in, also offline, by the same rule as a CLI of the user's own. Each is asked for
+ * its version, so a damaged one is passed over. When Gui can run none of them, the newest.
+ */
+async function findEarlier(id: PinnedAgentId, spec: AgentBinary) {
+  const env = await getShellEnv()
+  const copies = (await earlierCopies(id, spec))
+    // Not the x64 Gui's on Windows for ARM (`folderFor`).
+    .filter((folder) => parseVersion(folder) && folderFor(folder) === folder)
+    .sort((a, b) => (meetsVersion(a, b) ? -1 : 1))
+  let first: { path: string; version: string } | null = null
+  for (const folder of copies) {
+    const path = join(agentsDir(), id, folder, 'package', spec.bin)
+    if (!(await isExecutable(path))) continue
+    // On Windows, a file that isn't a program throws rather than fails.
+    const version = await cliVersion(path, env).catch(() => null)
+    if (!version) continue
+    if (compatible(id, version, spec)) return { path, version }
+    first ??= { path, version }
+  }
+  return first
 }
+
+/** The folders of the copies Gui installed other than the pinned one */
+async function earlierCopies(id: PinnedAgentId, spec: AgentBinary) {
+  const entries = await readdir(join(agentsDir(), id)).catch(() => [])
+  return entries.filter((entry) => !entry.startsWith('.') && entry !== folderFor(spec.version))
+}
+
+/** Agents Gui ran on an earlier copy since it was opened: a session may still be using it. */
+const ranEarlier = new Set<PinnedAgentId>()
+
+/**
+ * Once the pinned copy is in, those before it go, but never from under a session: Claude Code
+ * starts itself again for some of its work, and Windows won't delete a program that's running.
+ * After one was used, that's the next time Gui is opened.
+ */
+async function removeEarlier(id: PinnedAgentId, spec: AgentBinary) {
+  if (ranEarlier.has(id)) return
+  const root = join(agentsDir(), id)
+  for (const folder of await earlierCopies(id, spec)) {
+    // Out of the way first: half a copy, left by quitting here, must not pass for a whole one.
+    const aside = join(root, `${ASIDE}${randomBytes(6).toString('hex')}`)
+    await replaceFile(join(root, folder), aside).catch(() => undefined)
+  }
+  for (const entry of await readdir(root).catch(() => [])) {
+    if (entry.startsWith(ASIDE)) await removeLeftover(join(root, entry))
+  }
+}
+
+/** What can't be deleted now (on Windows, something has it open) is tried again another time. */
+const removeLeftover = (path: string) =>
+  rm(path, { recursive: true, force: true }).catch(() => undefined)
 
 const resolutions = new Map<PinnedAgentId, Promise<BinaryStatus>>()
 
@@ -406,7 +463,7 @@ export async function installAgentBinary(
   await mkdir(root, { recursive: true })
   // Leftovers from an install interrupted by a quit or crash.
   for (const entry of await readdir(root)) {
-    if (entry.startsWith('.')) await rm(join(root, entry), { recursive: true, force: true })
+    if (entry.startsWith('.')) await removeLeftover(join(root, entry))
   }
   const tag = randomBytes(6).toString('hex')
   const archive = join(root, `.download-${tag}.tgz`)
@@ -436,12 +493,7 @@ export async function installAgentBinary(
     const target = installDir(id, spec)
     await rm(target, { recursive: true, force: true })
     await replaceFile(staging, target)
-    // Older versions Gui installed are no longer used.
-    for (const entry of await readdir(root)) {
-      if (entry !== basename(target) && !entry.startsWith('.')) {
-        await rm(join(root, entry), { recursive: true, force: true })
-      }
-    }
+    await removeEarlier(id, spec)
   } finally {
     await rm(archive, { force: true })
     await rm(staging, { recursive: true, force: true })
