@@ -3946,7 +3946,9 @@ export class ProjectTab implements ChatPanelOwner {
     const root = this.projectRoot
     if (!root || resources.board || this.state.remote) return null
     if (this.showsPhone) {
-      if (!device || !this.phoneShown || this.state.preview.selecting) return null
+      // Until the app is open on it, it's the phone's own start.
+      if (!device || device.openingPage || !this.phoneShown || this.state.preview.selecting)
+        return null
       return {
         root,
         take: async () => nativeImage.createFromBuffer(Buffer.from(await device.screenshot())),
@@ -4390,9 +4392,8 @@ export class ProjectTab implements ChatPanelOwner {
     const changed = (state: DeviceState, { id }: DeviceSession) => {
       if (this.disposed) return
       this.patchPreview({ device: state, deviceSession: id, still: null })
-      this.picture.changed()
     }
-    const open: OpenApp = async (url, phone) => {
+    const openApp: OpenApp = async (url, phone) => {
       const { project } = this.state
       if (this.isOwnName(url)) {
         const refused = nameRefusal(url, await nameGuard.leads(url))
@@ -4409,6 +4410,10 @@ export class ProjectTab implements ChatPanelOwner {
         resources.expoViews = views = opened
       }
       views.open(Number(new URL(url).port) || 80, device, target)
+    }
+    const open: OpenApp = async (url, phone) => {
+      await openApp(url, phone)
+      if (!phone.signal.aborted) this.picture.changed()
     }
     showDevice(resources, target, createDriver(target), changed, track, open)
   }

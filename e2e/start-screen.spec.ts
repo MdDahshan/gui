@@ -135,6 +135,50 @@ test('a project opens from its tile, which has its app as you left it', async ({
   expect(times[root]).toBeGreaterThanOrEqual(quitting)
 })
 
+/** Runs in main: the next phone takes until `guiOpenOnPhone()` to open the app. */
+function slowToOpen() {
+  Object.defineProperty(globalThis, 'guiFakeDevice', {
+    set: (phone: { open: () => Promise<void> }) => {
+      phone.open = () =>
+        new Promise((resolve) => Object.assign(globalThis, { guiOpenOnPhone: resolve }))
+    },
+  })
+}
+
+test('an app on a phone is pictured whole, once it’s open there', async ({ launch }) => {
+  const session = await launch({ fixture: 'vite', env: { GUI_E2E_DEVICE: '1' } })
+  const { app, chrome } = session
+  const name = (await session.waitForPreview()).project?.name ?? ''
+  const path = await picture(session)
+  const web = readFileSync(path)
+  await app.evaluate(slowToOpen)
+  await chrome.evaluate(() => window.gui.setPreviewTarget('iphone'))
+  await expect.poll(async () => (await session.state()).preview.device.status).toBe('running')
+  // The phone itself, still starting, is nobody's app: not by itself, nor as its tab is left.
+  await sleep(12_000)
+  const { activeTab } = await session.state()
+  await chrome.evaluate(() => window.gui.newTab())
+  await sleep(1_000)
+  expect(readFileSync(path).equals(web)).toBe(true)
+  await chrome.evaluate((id) => window.gui.selectTab(id), activeTab)
+
+  await app.evaluate(() => (globalThis as { guiOpenOnPhone?: () => void }).guiOpenOnPhone?.())
+  await expect
+    .poll(() => look(session, path), { timeout: 30_000 })
+    .toMatchObject({ width: 185, height: 400 })
+
+  await chrome.evaluate(() => window.gui.newTab())
+  const shown = tile(session, name).locator('img')
+  await expect
+    .poll(() => shown.evaluate((image: HTMLImageElement) => image.naturalHeight))
+    .toBe(400)
+  // All of it is in the tile, none cut off.
+  const [inner, outer] = [await shown.boundingBox(), await shown.locator('../..').boundingBox()]
+  expect(inner?.height).toBeLessThan(outer?.height ?? 0)
+  expect((inner?.width ?? 0) / (inner?.height ?? 1)).toBeCloseTo(185 / 400, 1)
+  await session.shot('start-screen-phone', true)
+})
+
 test('neither a page that isn’t the app nor the app’s error is pictured', async ({ launch }) => {
   const session = await launch({ fixture: 'vite' })
   const app = (await session.waitForPreview()).preview.url ?? ''
