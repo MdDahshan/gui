@@ -343,6 +343,16 @@ function CanvasMessage({ state, typing }: { state: WindowState; typing: boolean 
   if (!waits && running !== devServer.alreadyRunning) setRunning(devServer.alreadyRunning)
   // The drawer shows the dev server's output.
   const logsOpen = state.drawer.open && state.drawer.tab === 'server'
+  // The project, by its root, whose address is being entered: AddressCard has the canvas, until the
+  // app is on its way, whoever started it.
+  const [entering, setEntering] = useState<string | null>(null)
+  const enterButton = useRef<HTMLButtonElement>(null)
+  const addressing =
+    entering !== null &&
+    entering === project?.root &&
+    devServer.status === 'idle' &&
+    !isAttachedProject(project)
+  if (entering !== null && !addressing) setEntering(null)
 
   if (!project) return <EmptyState state={state} />
 
@@ -378,14 +388,45 @@ function CanvasMessage({ state, typing }: { state: WindowState; typing: boolean 
     return null
   }
 
-  if (setup?.apps) return <AppChooser apps={setup.apps} />
+  const enter = (
+    <Button ref={enterButton} onClick={() => setEntering(project.root)}>
+      {ENTER_ADDRESS}
+    </Button>
+  )
+  if (addressing) {
+    return (
+      <AddressCard
+        project={project}
+        // Nobody agreed to the folder yet, or Gui hasn't looked, as with several apps in it.
+        trusting={Boolean(setup?.consent || setup?.apps)}
+        onDone={() => setEntering(null)}
+        onBack={() => {
+          setEntering(null)
+          requestAnimationFrame(() => enterButton.current?.focus())
+        }}
+      />
+    )
+  }
+
+  if (setup?.apps) return <AppChooser apps={setup.apps} enter={enter} />
 
   if (setup?.node) return <NodeCard node={setup.node} />
 
   // Offered alongside whatever else the card says; the app may run without it.
   const env = setup?.env ?? null
 
-  if (setup?.consent) return <ConsentCard consent={setup.consent} name={project.name} env={env} />
+  if (setup?.consent) {
+    // Not for one Gui has started before, nor with a command of the user's own.
+    const first = !setup.consent.changed && !project.custom
+    return (
+      <ConsentCard
+        consent={setup.consent}
+        name={project.name}
+        env={env}
+        enter={first ? enter : undefined}
+      />
+    )
+  }
 
   if (setup?.wsl) return <WslCard wsl={setup.wsl} project={project} env={env} />
 
@@ -578,7 +619,7 @@ function CanvasMessage({ state, typing }: { state: WindowState; typing: boolean 
             <FixStartupButton agentId={state.agentId} variant="secondary" />
             <LogsToggle open={logsOpen} />
             <Button variant="ghost" onClick={() => focusAddressBar()}>
-              Enter address
+              {ENTER_ADDRESS}
             </Button>
           </>
         }
@@ -603,7 +644,8 @@ function CanvasMessage({ state, typing }: { state: WindowState; typing: boolean 
   // command left for "Start dev server" to run.
   const unread = project.unreadablePackageJson && !preview.visible
   if (!hasDevServerConfig(project) && !project.staticSite && (!preview.url || unread)) {
-    if (project.offer) return <OfferCard project={project} command={project.offer} env={env} />
+    if (project.offer)
+      return <OfferCard project={project} command={project.offer} env={env} enter={enter} />
     // A `start` that serves a production build (`next start`) needs a build, and doesn't
     // update as the agent edits: Gui passed it over, and says so.
     const production = project.productionScript
@@ -629,9 +671,7 @@ function CanvasMessage({ state, typing }: { state: WindowState; typing: boolean 
             <Button variant="primary" onClick={() => gui.expandChat()}>
               Open chat
             </Button>
-            <Button variant="ghost" onClick={() => focusAddressBar()}>
-              Enter address
-            </Button>
+            {enter}
           </>
         }
         start={project}
@@ -683,10 +723,13 @@ function OfferCard({
   project,
   command,
   env,
+  enter,
 }: {
   project: ProjectInfo
   command: string
   env: EnvSetup | null
+  /** The button for an app the user starts themselves */
+  enter: ReactNode
 }) {
   const start = useAction()
   return (
@@ -714,6 +757,7 @@ function OfferCard({
           >
             Start dev server
           </Button>
+          {enter}
           <Button {...change} variant="ghost">
             Change
           </Button>
@@ -767,10 +811,13 @@ function ConsentCard({
   consent,
   name,
   env,
+  enter,
 }: {
   consent: SetupConsent
   name: string
   env: EnvSetup | null
+  /** The button for an app the user starts themselves, next to Gui's own Start */
+  enter?: ReactNode
 }) {
   const agree = () => gui.agreeToStart(consent.id)
   if (consent.action === 'trust') {
@@ -808,9 +855,12 @@ function ConsentCard({
       }
       whatRuns={consent.details}
       actions={
-        <Button variant="primary" onClick={agree}>
-          {install ? 'Install and start' : 'Start dev server'}
-        </Button>
+        <>
+          <Button variant="primary" onClick={agree}>
+            {install ? 'Install and start' : 'Start dev server'}
+          </Button>
+          {enter}
+        </>
       }
       env={env}
     />
@@ -820,7 +870,7 @@ function ConsentCard({
 /**
  * An address on this computer, or in a virtual machine on it, by a name of its own such as
  * myapp.test (or by the machine's number): only the user knows whether it's their app, and this
- * card is the only place to say so (main/project-names.ts).
+ * card is the place to say so (main/project-names.ts), unless they typed it as theirs (AddressCard).
  * What's sent back is the question it showed, and it counts only once the card has been on screen
  * for a moment: a click meant for what was there before isn't an answer. Main sees to that; so does
  * the card, by when the click was made, as main may be too busy to hear of it before that's over.
@@ -1048,6 +1098,9 @@ function Cause({ line, fallback }: { line: string; fallback?: string }) {
   return <span className="block select-text break-words font-mono text-small">{line}</span>
 }
 
+/** The button for an app that already runs somewhere, wherever it shows. */
+const ENTER_ADDRESS = 'Enter address'
+
 /** An address or a folder said in a message: whole, in mono, selectable to copy. */
 const ADDRESS = 'select-text font-mono text-small text-fg wrap-anywhere'
 
@@ -1273,6 +1326,9 @@ function SetupLine({ action, children }: { action: ReactNode; children: ReactNod
   )
 }
 
+/** An address, a command or a path: typed as it is. */
+const TYPED = { mono: true, spellCheck: false, autoCapitalize: 'off', autoCorrect: 'off' } as const
+
 const START_FIELDS = {
   command: 'start-command',
   dir: 'start-dir',
@@ -1317,13 +1373,7 @@ function StartCommandForm({
       await gui.setStartCommand(start)
       onDone()
     })
-  const field = {
-    mono: true,
-    spellCheck: false,
-    autoCapitalize: 'off',
-    autoCorrect: 'off',
-    readOnly: save.pending,
-  } as const
+  const field = { ...TYPED, readOnly: save.pending } as const
   const pick = (next: 'spawn' | 'attach') => {
     save.clear()
     setMode(next)
@@ -1476,6 +1526,101 @@ function StartCommandForm({
   )
 }
 
+const LOCAL_ADDRESS = 'http://localhost:3000'
+
+/**
+ * Where an app the user starts themselves is running (ENTER_ADDRESS): Gui connects to it, and from
+ * then on does so by itself. Connecting says it's their own app and, with the words here for that
+ * (`trusting`), that their agent may work in the project: main asks neither again (tab.ts
+ * `connectApp`). Only the example comes from the project, never what's in the field.
+ */
+function AddressCard({
+  project,
+  trusting,
+  onDone,
+  onBack,
+}: {
+  project: ProjectInfo
+  trusting: boolean
+  onDone: () => void
+  onBack: () => void
+}) {
+  const [address, setAddress] = useState('')
+  const connect = useAction()
+  // Laravel's own tools (Herd, Valet) serve a folder at its name.
+  const site =
+    project.offer?.startsWith('php artisan') && /^[a-z\d-]+$/i.test(project.name)
+      ? `https://${project.name.toLowerCase()}.test`
+      : null
+  const example = site ?? LOCAL_ADDRESS
+  return (
+    <SetupCard
+      icon={Globe}
+      heading={`Where is ${project.name} running?`}
+      detail={
+        <>
+          <p>
+            Gui shows your app there, and never starts or stops it. Your agent can see and use it.
+          </p>
+          {trusting && (
+            <p>
+              Your agent loads the project’s own settings, which can run commands on {YOUR_COMPUTER}
+              . Only connect projects you trust.
+            </p>
+          )}
+        </>
+      }
+    >
+      <form
+        className="flex flex-col gap-3"
+        onSubmit={(event) => {
+          event.preventDefault()
+          if (!address.trim() || connect.pending) return
+          void connect.run(async () => {
+            await gui.connectApp(address, trusting)
+            onDone()
+          })
+        }}
+        // What was wrong may not be any more: it's checked again on connecting.
+        onChange={connect.clear}
+        onKeyDown={(event) => {
+          if (event.key === 'Escape' && !event.nativeEvent.isComposing && !connect.pending) onBack()
+        }}
+      >
+        <Field
+          label="Address"
+          htmlFor="app-address"
+          hint={`An address on ${THIS_COMPUTER} or in a virtual machine on it, like ${example} or ${site ? LOCAL_ADDRESS : 'https://myapp.test'}.`}
+          error={connect.error ?? undefined}
+        >
+          <Input
+            {...TYPED}
+            id="app-address"
+            autoFocus
+            readOnly={connect.pending}
+            placeholder={example}
+            value={address}
+            onChange={(event) => setAddress(event.target.value)}
+          />
+        </Field>
+        <div className="flex flex-wrap gap-2">
+          <Button
+            type="submit"
+            variant="primary"
+            loading={connect.pending}
+            disabled={!address.trim()}
+          >
+            Connect
+          </Button>
+          <Button variant="ghost" disabled={connect.pending} onClick={onBack}>
+            Back
+          </Button>
+        </div>
+      </form>
+    </SetupCard>
+  )
+}
+
 /** The drawer on the dev server's logs. Alone in its row it bleeds, to line up with the text. */
 function LogsToggle({ open, bleed }: { open: boolean; bleed?: 'start' }) {
   return (
@@ -1494,7 +1639,7 @@ function LogsToggle({ open, bleed }: { open: boolean; bleed?: 'start' }) {
  * A project with several apps (a monorepo): one block of rows, each the app's name and where it
  * is, its text lined up with the message's (the block reaches past it by the rows' inset).
  */
-function AppChooser({ apps }: { apps: WorkspaceApp[] }) {
+function AppChooser({ apps, enter }: { apps: WorkspaceApp[]; enter: ReactNode }) {
   return (
     <SetupCard
       icon={AppWindow}
@@ -1527,6 +1672,7 @@ function AppChooser({ apps }: { apps: WorkspaceApp[] }) {
           </li>
         ))}
       </List>
+      <div className="flex">{enter}</div>
     </SetupCard>
   )
 }
