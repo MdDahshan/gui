@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test as base, expect } from '@playwright/test'
@@ -95,19 +95,11 @@ test('plain HTML folder serves statically, reloads on CSS edit, and switches to 
 
   const preview = await session.previewPage()
   await expect(preview.locator('h1')).toHaveText('Hello plain HTML', { timeout: 30_000 })
-  await expect
-    .poll(() => preview.locator('h1').evaluate((el) => getComputedStyle(el).color), {
-      timeout: 15_000,
-    })
-    .toBe('rgb(200, 0, 0)')
+  await expect(preview.locator('h1')).toHaveCSS('color', 'rgb(200, 0, 0)', { timeout: 15_000 })
 
   // Edit CSS on disk: the static server watches the folder and reloads the preview.
   writeFileSync(join(root, 'styles.css'), 'h1 { color: rgb(0, 128, 0); }\n')
-  await expect
-    .poll(() => preview.locator('h1').evaluate((el) => getComputedStyle(el).color), {
-      timeout: 15_000,
-    })
-    .toBe('rgb(0, 128, 0)')
+  await expect(preview.locator('h1')).toHaveCSS('color', 'rgb(0, 128, 0)', { timeout: 15_000 })
 
   // Add a package.json with a dev script: Gui switches over from the static server to it.
   writeFileSync(
@@ -152,6 +144,68 @@ console.log('Local: ' + server.url)
 
   const upgraded = await session.previewPage()
   await expect(upgraded.locator('h1')).toHaveText('From dev script', { timeout: 30_000 })
+})
+
+test('a page with another name shows once it is written, and stays the page over a restart', async ({
+  openStatic,
+}) => {
+  const { session, root } = await openStatic({ 'README.md': '# Harbor Coffee\n' })
+  const canvas = session.chrome.getByRole('main')
+  await expect(canvas.getByText('Start building your app', { exact: true })).toBeVisible()
+
+  writeFileSync(join(root, 'landing.html'), '<!doctype html><h1>Harbor Coffee</h1>\n')
+  const state = await session.waitForPreview()
+  expect(state.project).toMatchObject({ staticSite: true, staticPage: 'landing.html' })
+  const page = await session.previewPage()
+  await expect(page.locator('h1')).toHaveText('Harbor Coffee')
+
+  // A second page beside it isn't guessed at. Deleted, both leave the card that was there before.
+  writeFileSync(join(root, 'about.html'), '<!doctype html><h1>About</h1>\n')
+  await installToolAgent(session)
+  await ask(session, [{ name: 'dev_server_restart' }])
+  await session.waitForPreview()
+  await expect((await session.previewPage()).locator('h1')).toHaveText('Harbor Coffee')
+  rmSync(join(root, 'about.html'))
+  rmSync(join(root, 'landing.html'))
+  await expect(canvas.getByText('Start building your app', { exact: true })).toBeVisible()
+})
+
+test('a page with another name gives way to the app once there is one', async ({ openStatic }) => {
+  const { session, root } = await openStatic({
+    'landing.html': '<!doctype html><h1>Harbor Coffee</h1>\n',
+  })
+  await session.waitForPreview()
+  await expect((await session.previewPage()).locator('h1')).toHaveText('Harbor Coffee')
+
+  // Broken at first: the card says so, not the page.
+  writeFileSync(join(root, 'package.json'), '{ "scripts": ')
+  const unreadable = session.chrome.getByText('Gui couldn’t read package.json', { exact: true })
+  await expect(unreadable).toBeVisible()
+  writeFileSync(
+    join(root, 'server.js'),
+    `const server = Bun.serve({
+  port: 0,
+  fetch: () =>
+    new Response('<!doctype html><h1>From dev script</h1>', {
+      headers: { 'content-type': 'text/html' },
+    }),
+})
+console.log('Local: ' + server.url)
+`,
+  )
+  writeFileSync(
+    join(root, 'package.json'),
+    JSON.stringify({ packageManager: 'bun@1.2.0', scripts: { dev: 'bun server.js' } }),
+  )
+  const started = async () => {
+    const { project, devServer, preview } = await session.state()
+    return (
+      project?.devCommand === 'bun run dev' && devServer.status === 'running' && preview.visible
+    )
+  }
+  await waitFor(started, 'the app in the page’s place', { timeout: 60_000 })
+  await expect((await session.previewPage()).locator('h1')).toHaveText('From dev script')
+  expect((await session.state()).project?.staticSite).toBeUndefined()
 })
 
 test('text of a plain HTML page is written to its file at once, the one that was clicked, with Undo', async ({
@@ -206,7 +260,9 @@ test('text of a plain HTML page is written to its file at once, the one that was
   // The page is loaded again, from the file, where it was scrolled to.
   await expect(preview.locator('.first')).toHaveText('Open all day')
   await expect(second).toHaveText('Open at night – é')
-  await expect.poll(() => preview.evaluate(() => window.scrollY)).toBe(scrolled)
+  // Asked in the middle of a reload, the page has no answer yet.
+  const scrollY = () => preview.evaluate(() => window.scrollY).catch(() => null)
+  await expect.poll(scrollY).toBe(scrolled)
 
   await session.expandChat()
   const line = session.chat.locator(`[data-direct-edit="${turn.id}"]`)
@@ -237,7 +293,7 @@ test('a folder with no package.json and its index.html only in docs/ says why no
   const [restarted] = await ask(session, [{ name: 'dev_server_restart' }])
   const text = restarted.content.map((item) => item.text ?? '').join('\n')
   expect(text).toContain(
-    'Gui found nothing to start the app (no package.json, and no index.html at the project root to serve); if a command starts it, call set_start_command',
+    'Gui found nothing to start the app (no package.json, and no page at the project root to serve); if a command starts it, call set_start_command',
   )
 })
 

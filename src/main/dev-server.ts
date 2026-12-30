@@ -470,10 +470,10 @@ export class DevServer extends EventEmitter<DevServerEvents> {
   }
 
   /**
-   * Serves a plain static HTML project (`index.html` at the root, no dev script) directly
+   * Serves a plain static HTML project (`index.html` at the root, or `page`, no dev script) directly
    * from Gui's built-in loopback HTTP server, and emits `staticChange` on file edits.
    */
-  async startStatic(root = this.cwd) {
+  async startStatic(root = this.cwd, page?: string) {
     if (this.proc || this.staticServer || this.staticPending || this.disposed) return
     this.stopAttachTimers()
     const run = ++this.run
@@ -502,6 +502,7 @@ export class DevServer extends EventEmitter<DevServerEvents> {
       let server: StaticServer
       try {
         server = await StaticServer.start(root, {
+          page,
           onChange: () => {
             if (run === this.run && !this.disposed) this.emit('staticChange')
           },
