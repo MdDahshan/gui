@@ -159,3 +159,21 @@ export function keepPicture(root: string, jpeg: Buffer): Promise<boolean> {
   pendingWrite = task.catch(() => undefined)
   return task
 }
+
+/**
+ * Deletes the pictures of projects off the list that couldn't be deleted as they left it: once,
+ * after Gui started. Only by a list that's whole. One that's missing, damaged or can't be read
+ * doesn't say which projects are on it, so then every picture stays, and so does the list.
+ */
+export function tidyPictures(): Promise<void> {
+  const task = pendingWrite.then(async () => {
+    const text = await readKept(file())
+    const list: unknown = text === null ? null : JSON.parse(text)
+    if (Array.isArray(list) && list.every(isRecent)) await keepPictures(list.map((p) => p.root))
+  })
+  const settled = task.catch((error: unknown) =>
+    console.error('[gui] couldn’t look for pictures of projects off the list', error),
+  )
+  pendingWrite = settled
+  return settled
+}

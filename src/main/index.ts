@@ -186,7 +186,7 @@ import {
 import { finishEndingSync } from './process-groups'
 import { findWorkspaceRoot } from './project'
 import { isInside } from './project-canvases'
-import { loadRecent, onRecentMoved, withChats } from './recent'
+import { loadRecent, onRecentMoved, tidyPictures, withChats } from './recent'
 import { type Recordings, registerRecordingProtocol } from './recordings'
 import { parseRemotePreviewUrl } from './remote-url'
 import { isAppContents } from './renderer'
@@ -3105,6 +3105,7 @@ if (!app.requestSingleInstanceLock()) {
       startUpdates({ outsideAgentsBusy })
       startAnalytics()
       preloadMcpSdk()
+      void tidyPictures()
     })
   })
 

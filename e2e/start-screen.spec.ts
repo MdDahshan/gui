@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import type { Locator } from '@playwright/test'
 import { sleep, waitFor } from './helpers/env'
 import { chooseFromGuideMenu } from './helpers/menus'
-import type { GuiSession } from './helpers/session'
+import { type GuiSession, launchGui } from './helpers/session'
 import { expect, test } from './helpers/test'
 
 // The start screen's projects and canvases as pictures (recent-tiles.tsx): what each is opened,
@@ -21,6 +21,10 @@ function pictures(session: GuiSession): string[] {
     return []
   }
 }
+
+/** The file with the picture of the project in `root`. */
+const nameOf = (root: string) =>
+  `${createHash('sha256').update(root).digest('hex').slice(0, 32)}.jpg`
 
 /** The one picture there is, once there is one. */
 const picture = (session: GuiSession) =>
@@ -240,8 +244,6 @@ test('a tile’s menu, from its button or a right-click, takes a project off the
   const session = await launch({ fixture: 'vite', open: 'recent' })
   const [shop, notes] = await listProjects(session, ['shop', 'notes'])
   mkdirSync(picturesIn(session), { recursive: true })
-  const nameOf = (root: string) =>
-    `${createHash('sha256').update(root).digest('hex').slice(0, 32)}.jpg`
   // Damaged ones: each tile is as it is without a picture.
   for (const { root } of [shop, notes])
     writeFileSync(join(picturesIn(session), nameOf(root)), 'not a picture')
@@ -266,6 +268,22 @@ test('a tile’s menu, from its button or a right-click, takes a project off the
   // Nothing recent: the start screen a first start has.
   await expect(session.chrome.getByRole('heading', { name: 'Recent' })).toBeHidden()
   await expect.poll(() => pictures(session)).toEqual([])
+})
+
+test('a picture left of a project that’s off the list is deleted once Gui started', async ({
+  copyFixture,
+}, testInfo) => {
+  const copy = copyFixture('vite')
+  const folder = join(copy.userData, 'project-pictures')
+  mkdirSync(folder)
+  for (const root of [copy.root, '/off/the/list'])
+    writeFileSync(join(folder, nameOf(root)), 'not a picture')
+  const session = await launchGui(copy, { fixture: 'vite', open: 'recent' }, testInfo)
+  try {
+    await expect.poll(() => pictures(session)).toEqual([nameOf(copy.root)])
+  } finally {
+    await session.close()
+  }
 })
 
 test('the start screen works with the keyboard alone, and reads out', async ({ launch }) => {

@@ -37,11 +37,31 @@ export async function writePicture(root: string, jpeg: Buffer) {
   await writeFileAtomic(fileOf(nameOf(root)), jpeg)
 }
 
-/** Deletes every picture but those of the projects in `roots`. */
+/** Another program can hold a file for a moment: the waits before each new try, 150 ms in all. */
+const DELETE_DELAYS_MS = [10, 20, 40, 80]
+
+async function deletePicture(file: string) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await rm(file, { force: true })
+    } catch (error) {
+      const delay = DELETE_DELAYS_MS[attempt]
+      if (delay === undefined) throw error
+      await new Promise((resolve) => setTimeout(resolve, delay))
+    }
+  }
+}
+
+/** Deletes every picture but those of the projects in `roots`; throws when one couldn't be. */
 export async function keepPictures(roots: readonly string[]) {
   const kept = new Set(roots.map((root) => `${nameOf(root)}.jpg`))
-  const files = await readdir(picturesDir()).catch(() => [] as string[])
-  await Promise.all(
-    files.filter((name) => !kept.has(name)).map((name) => rm(join(picturesDir(), name))),
+  const files = await readdir(picturesDir(), { withFileTypes: true }).catch(() => [])
+  // Every try is over before this is: a later one could delete the picture of a project that's back.
+  const tries = await Promise.allSettled(
+    files
+      .filter((entry) => entry.isFile() && !kept.has(entry.name))
+      .map((entry) => deletePicture(join(picturesDir(), entry.name))),
   )
+  const failed = tries.find((each) => each.status === 'rejected')
+  if (failed) throw failed.reason
 }
