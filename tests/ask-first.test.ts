@@ -30,7 +30,9 @@ test("Claude may call Gui's tools without asking, but never the ones that open w
 })
 
 test('Claude tells Gui what it refused without asking', () => {
-  const meta = sessionMeta(claude, 'auto', null) as { claudeCode: { emitRawSDKMessages: unknown[] } }
+  const meta = sessionMeta(claude, 'auto', null) as {
+    claudeCode: { emitRawSDKMessages: unknown[] }
+  }
   expect(meta.claudeCode.emitRawSDKMessages).toContainEqual({
     type: 'system',
     subtype: 'permission_denied',

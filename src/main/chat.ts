@@ -3243,7 +3243,7 @@ export class ChatController extends EventEmitter<ChatEvents> {
         return true
       }
       case 'tool_call': {
-        const preview = previewTool(this.meta.agentId, update.title, update.kind)
+        const preview = previewTool(this.meta.agentId, update)
         const status = update.status ?? 'pending'
         const now = Date.now()
         items.push({

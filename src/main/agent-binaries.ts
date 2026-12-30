@@ -61,6 +61,8 @@ export type BinaryStatus =
       mismatch: 'older' | 'newer' | null
       /** The oldest version Gui accepts */
       needed: string
+      /** Gui installed a copy before it was updated itself, and needs a newer one now */
+      outdated: boolean
     }
 
 /** The agent's CLI isn't on this Mac (any longer): it reads as Not installed, never as an error. */
@@ -332,7 +334,14 @@ async function resolve(id: PinnedAgentId): Promise<BinaryStatus> {
     found,
     mismatch: found ? mismatch(found.version, spec) : null,
     needed: spec.minCliVersion,
+    outdated: await hasInstalled(id),
   }
+}
+
+/** Whether a copy Gui installed is there, of whichever version: it's kept until the next is in. */
+async function hasInstalled(id: PinnedAgentId) {
+  const entries = await readdir(join(agentsDir(), id)).catch(() => [])
+  return entries.some((entry) => !entry.startsWith('.'))
 }
 
 const resolutions = new Map<PinnedAgentId, Promise<BinaryStatus>>()
@@ -370,6 +379,7 @@ export function missingMessage(
   status: Extract<BinaryStatus, { kind: 'missing' }>,
 ) {
   const name = agentName(id)
+  if (status.outdated) return `This version of Gui needs a newer ${name}. Install it to keep going.`
   if (!status.found) return `${name} isn’t installed yet. Gui can set it up for you.`
   const yours = status.found.version
   if (status.mismatch === 'newer') {

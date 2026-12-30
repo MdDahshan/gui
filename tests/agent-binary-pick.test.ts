@@ -12,8 +12,8 @@ const home = mkdtempSync(join(tmpdir(), 'gui-binary-pick-home-'))
 afterAll(() => rmSync(home, { recursive: true, force: true }))
 
 // Gui also looks in /opt/homebrew/bin and /usr/local/bin, outside any home folder. With a
-// Claude Code there (Homebrew puts it there), the case "none it can run" is skipped: the one
-// skip allowed, and only then.
+// Claude Code there (Homebrew puts it there), the two cases in which it finds none it can run are
+// skipped: the only skips allowed, and only then.
 const systemClaude = ['/opt/homebrew/bin', '/usr/local/bin'].some((folder) =>
   existsSync(join(folder, 'claude')),
 )
@@ -29,7 +29,7 @@ test('Gui runs a Claude Code of the user’s it supports, with isolated stubs', 
   expect(report).toContain('\n 0 fail\n')
   expect(report).toMatch(/\n \d+ pass\n/)
   if (process.platform !== 'win32') {
-    if (systemClaude) expect(report).toContain('\n 1 skip\n')
+    if (systemClaude) expect(report).toContain('\n 2 skip\n')
     else expect(report).not.toContain(' skip\n')
   }
 }, 20_000)
