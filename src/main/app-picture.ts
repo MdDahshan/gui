@@ -79,9 +79,12 @@ export class AppPicture {
     this.timer = setTimeout(() => void this.take(false), wait)
   }
 
-  /** The page is about to go out of sight: pictured now, if it changed since the last time. */
+  /**
+   * The page is about to go out of sight: pictured now, unless it just was. A page changes by
+   * itself too, as what it asked its server for comes in.
+   */
   leaving() {
-    if (this.changedSince) void this.take(true)
+    if (this.changedSince || Date.now() - this.takenAt >= GAP_MS) void this.take(true)
   }
 
   /** The project is closing. */

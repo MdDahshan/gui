@@ -89,7 +89,7 @@ afterEach(() => {
   jest.useRealTimers()
 })
 
-test('a page is pictured once it has been left alone, and not again until it changes', async () => {
+test('a page is pictured once it has been left alone', async () => {
   const { now, kept, picture } = preview()
   picture.changed()
   await pass(1_000)
@@ -99,9 +99,19 @@ test('a page is pictured once it has been left alone, and not again until it cha
   await pass(1_000)
   expect(kept).toEqual(['/projects/home'])
   await pass(60_000)
-  picture.leaving()
-  await pass(60_000)
   expect(now.asked).toBe(1)
+})
+
+test('a page that changed by itself is pictured as it’s left, but not twice in ten seconds', async () => {
+  const { now, picture } = preview()
+  picture.changed()
+  await pass(2_000)
+  picture.leaving()
+  expect(now.asked).toBe(1)
+  // What it asked its server for has come in.
+  await pass(10_000)
+  picture.leaving()
+  expect(now.asked).toBe(2)
 })
 
 test('however much goes on, pictures are ten seconds apart', async () => {
@@ -217,7 +227,6 @@ test('nothing is pictured once the project closed', async () => {
   const { now, picture } = preview()
   picture.changed()
   picture.stop()
-  picture.leaving()
   await pass(60_000)
   expect(now.asked).toBe(0)
 })
