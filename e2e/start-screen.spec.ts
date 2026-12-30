@@ -81,12 +81,13 @@ test('a project opens from its tile, which has its app as you left it', async ({
   const session = await launch({ fixture: 'vite', open: 'recent' })
   const { chrome } = session
   const [project] = await waitFor(async () => (await session.state()).recent, 'the recent list')
-  const { name, root } = project
+  const { root } = project
   // Never opened in this Gui: it says where it is instead.
-  await expect(tile(session, name)).toBeVisible()
-  await expect(tile(session, name).locator('img')).toHaveCount(0)
-  await tile(session, name).click()
-  await session.waitForPreview()
+  await expect(tile(session, project.name)).toBeVisible()
+  await expect(tile(session, project.name).locator('img')).toHaveCount(0)
+  await tile(session, project.name).click()
+  // Opened, it has the name its package.json gives it.
+  const name = (await session.waitForPreview()).project?.name ?? ''
 
   // Pictured by itself once it's left alone, and small.
   const path = await picture(session)
@@ -180,7 +181,7 @@ test('neither a page that isn’t the app nor the app’s error is pictured', as
   await session.chrome.evaluate(() => window.gui.newTab())
   writeFileSync(
     join(session.fixture.root, 'src/App.tsx'),
-    'export default () => <h1 style={{ background: "red" }}>Mended</h1>',
+    'export default function App() { return <h1 style={{ background: "red" }}>Mended</h1> }',
   )
   await expect(page.getByRole('heading', { name: 'Mended' })).toBeAttached({ timeout: 30_000 })
   await sleep(12_000)

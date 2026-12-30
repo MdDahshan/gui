@@ -168,7 +168,6 @@ function Picture({ item }: { item: Recent }) {
               key={item.canvas ? picture : index}
               src={picture}
               alt=""
-              loading="lazy"
               draggable={false}
               onLoad={({ currentTarget: { naturalWidth, naturalHeight } }) => {
                 setTall(naturalHeight > naturalWidth)
